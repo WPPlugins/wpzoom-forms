@@ -13,7 +13,7 @@
  * Description: Simple, user-friendly contact form plugin for WordPress that utilizes Gutenberg blocks for easy form building and customization.
  * Author:      WPZOOM
  * Author URI:  https://www.wpzoom.com
- * Version:     1.0.3
+ * Version:     1.0.4
  * License:     GPL2+
  * License URI: http://www.gnu.org/licenses/gpl-2.0.txt
  */
@@ -45,7 +45,7 @@ class WPZOOM_Forms {
 	 * @access public
 	 * @since  1.0.0
 	 */
-	public const VERSION = '1.0.3';
+	public const VERSION = '1.0.4';
 
 	/**
 	 * Whether the plugin has been initialized.
@@ -120,7 +120,7 @@ class WPZOOM_Forms {
 			add_filter( 'screen_options_show_screen',                   array( $this, 'remove_screen_options' ),             10, 2 );
 			add_filter( 'views_edit-wpzf-form',                         array( $this, 'post_list_views' ),                   10 );
 			add_filter( 'list_table_primary_column',                    array( $this, 'post_list_primary_column' ),          10, 2 );
-			// add_action( 'admin_menu',                                   array( $this, 'admin_menu' ),                        10 );
+			add_action( 'admin_menu',                                   array( $this, 'admin_menu' ),                        10 );
 			add_action( 'admin_enqueue_scripts',                        array( $this, 'admin_enqueue_scripts' ),             100 );
 			add_action( 'enqueue_block_editor_assets',                  array( $this, 'register_backend_assets' ),           10 );
 			add_action( 'enqueue_block_assets',                         array( $this, 'register_frontend_assets' ),          10 );
@@ -230,6 +230,15 @@ class WPZOOM_Forms {
 						'delete_posts'  => 'delete_posts'
 					),
 					'map_meta_cap'        => true
+				)
+			);
+
+			register_post_status(
+				'spam',
+				array(
+					'label'       => esc_html_x( 'Spam', 'post', 'wpzoom-forms' ),
+					'label_count' => _n_noop( 'Spam <span class="count">(%s)</span>', 'Spam <span class="count">(%s)</span>', 'wpzoom-forms' ),
+					'public'      => false
 				)
 			);
 
@@ -845,13 +854,27 @@ class WPZOOM_Forms {
 	 * @since  1.0.0
 	 */
 	public function admin_menu() {
-		add_submenu_page(
+		global $submenu;
+
+		/*add_submenu_page(
 			'edit.php?post_type=wpzf-form',
 			esc_html__( 'Settings', 'wpzoom-forms' ),
 			esc_html__( 'Settings', 'wpzoom-forms' ),
 			'manage_options',
 			'wpzf-settings',
 			array( $this, 'render_settings_page' )
+		);*/
+
+		$amount = 0;
+		foreach ( wp_count_posts( 'wpzf-submission', 'readable' ) as $key => $value ) {
+			$amount += intval( $value );
+		}
+
+		$submenu['edit.php?post_type=wpzf-form'][11][0] = sprintf(
+			'%1$s <span class="awaiting-mod count-%2$s"><span class="pending-count" aria-hidden="true">%2$s</span><span class="comments-in-moderation-text screen-reader-text">%3$s</span></span>',
+			esc_html__( 'Submissions', 'wpzoom-forms' ),
+			$amount,
+			sprintf( _n( '%s Submission', '%s Submissions', $amount, 'wpzoom-forms' ), number_format_i18n( $amount ) )
 		);
 	}
 
@@ -1826,6 +1849,80 @@ class WPZOOM_Forms {
 	}
 
 	/**
+	 * Returns whether the given input is considered spam by checking it with Akismet.
+	 *
+	 * @since  1.0.4
+	 * @access public
+	 * @param  array  $input The input to check for spam.
+	 * @return bool          Whether it is spam.
+	 */
+	public function not_spam( $input ) {
+
+		if( is_callable( array( 'Akismet', 'get_api_key' ) ) && is_callable( array( 'Akismet', 'http_post' ) ) ) {
+
+			$request    = array(
+				'comment_type'         => 'contact-form',
+				'comment_author'       => isset( $input['name'] ) ? $input['name'] : '',
+				'comment_author_email' => isset( $input['from'] ) ? $input['from'] : '',
+				'comment_author_url'   => isset( $input['url'] ) ? $input['url'] : '',
+				'comment_content'      => isset( $input['message'] ) ? $input['message'] : '',
+				'blog'                 => get_option( 'home' ),
+				'user_ip'              => $this->get_remote_address(),
+				// phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+				'user_agent'           => isset( $_SERVER['HTTP_USER_AGENT'] ) ? wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) : null,
+				'referrer'             => wp_get_referer() ? wp_get_referer() : null,
+				// phpcs:enable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+				'permalink'            => get_permalink(),
+				'blog_lang'            => get_locale(),
+				'blog_charset'         => get_bloginfo( 'charset' ),
+				'user_role'            => Akismet::get_user_roles( get_current_user_id() ),
+				'is_test'              => false,
+			
+			);
+
+			$response = Akismet::http_post( build_query( $request ), 'comment-check' );
+
+			if( ! empty( $response ) && isset( $response[1] ) && 'true' === trim( $response[1] ) ) {
+				return false;
+			}
+
+		}
+
+		return true;
+	}
+
+	/**
+	 * Returns the remote address of the connected peer.
+	 *
+	 * @since  1.0.4
+	 * @access public
+	 * @return string The remote address, or empty string on failure.
+	 */
+	public function get_remote_address() {
+		$server_variable_keys = array(
+			'HTTP_CLIENT_IP',
+			'HTTP_X_FORWARDED_FOR',
+			'HTTP_X_FORWARDED',
+			'HTTP_X_CLUSTER_CLIENT_IP',
+			'HTTP_FORWARDED_FOR',
+			'HTTP_FORWARDED',
+			'REMOTE_ADDR'
+		);
+
+		foreach ( $server_variable_keys as $key ) {
+			if ( array_key_exists( $key, $_SERVER ) === true ) {
+				foreach ( array_map( 'trim', explode( ',', $_SERVER[ $key ] ) ) as $ip ) {
+					if ( filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) !== false ) {
+						return $ip;
+					}
+				}
+			}
+		}
+
+		return '';
+	}
+
+	/**
 	 * Callback that is triggered when a form is submitted on the frontend.
 	 *
 	 * @access public
@@ -1942,6 +2039,9 @@ class WPZOOM_Forms {
 									<td style="font-family:-apple-system, BlinkMacSystemFont, avenir next, avenir, segoe ui, helvetica neue, helvetica, Cantarell, Ubuntu, roboto, noto, arial, sans-serif;box-sizing:border-box;font-size:14px;line-height:1.5;vertical-align:top;color:#222222;padding:25px" valign="top">';
 					$replyto = '';
 					$sbj = '';
+					$raw_content = array(
+						'_wpzf_fields'  => array()
+					);
 
 					foreach ( $_REQUEST as $key => $value ) {
 						if ( strpos( $key, 'wpzf_' ) === 0 ) {
@@ -1957,6 +2057,7 @@ class WPZOOM_Forms {
 							}
 
 							$email_body .= '<strong>' . esc_html( wp_unslash( $name ) ) . ':</strong><br/><br/>' . esc_html( wp_unslash( $value ) ) . '<br/><br/><hr/><br/>';
+							$raw_content['_wpzf_fields'][ $name ] = sanitize_text_field( $value );
 						}
 					}
 
@@ -1992,12 +2093,22 @@ class WPZOOM_Forms {
 						</body>
 					</html>';
 
-					$success = wp_mail( $sendto, $subjectline, $email_body, $headers );
+					$details = array(
+						'from'    => $fromaddr,
+						'message' => $raw_content
+					);
+
+					if ( $this->not_spam( $details ) ) {
+						$success = wp_mail( $sendto, $subjectline, $email_body, $headers );
+					}
 				} elseif ( 'db' == $form_method ) {
 					$content = array(
 						'_wpzf_form_id' => $form_id,
 						'_wpzf_fields'  => array()
 					);
+
+					$replyto = '';
+					$sbj = '';
 
 					foreach ( $_REQUEST as $key => $value ) {
 						if ( strpos( $key, 'wpzf_' ) === 0 ) {
@@ -2005,6 +2116,12 @@ class WPZOOM_Forms {
 							$name = isset( $input_blocks[ $id ] ) ? $input_blocks[ $id ] : __( 'Unnamed Input', 'wpzoom-forms' );
 
 							if ( 'wpzf_replyto' == $key || 'wpzf_subject' == $key ) {
+								if ( 'wpzf_replyto' == $key ) {
+									$replyto = sanitize_text_field( $value );
+								} elseif ( 'wpzf_subject' == $key ) {
+									$sbj = sanitize_text_field( $value );
+								}
+
 								continue;
 							}
 
@@ -2012,17 +2129,29 @@ class WPZOOM_Forms {
 						}
 					}
 
-					$success = false !== $content && 0 < wp_insert_post( array(
-						'post_type'      => 'wpzf-submission',
-						'post_status'    => 'publish',
-						'comment_status' => 'closed',
-						'ping_status'    => 'closed',
-						'post_title'     => __( 'Submission', 'wpzoom-forms' ),
-						'post_author'    => 1,
-						'post_category'  => array( 1 ),
-						'post_content'   => __( 'Submission', 'wpzoom-forms' ),
-						'meta_input'     => $content
-					) );
+					$details = array(
+						'from'    => '',
+						'message' => $content
+					);
+
+					if ( ! empty( $replyto ) ) {
+						$fromaddr = isset( $_REQUEST[ $replyto ] ) ? sanitize_email( $_REQUEST[ $replyto ] ) : $sendto;
+						$details['from'] = $fromaddr;
+					}
+
+					if ( $this->not_spam( $details ) ) {
+						$success = false !== $content && 0 < wp_insert_post( array(
+							'post_type'      => 'wpzf-submission',
+							'post_status'    => 'publish',
+							'comment_status' => 'closed',
+							'ping_status'    => 'closed',
+							'post_title'     => __( 'Submission', 'wpzoom-forms' ),
+							'post_author'    => 1,
+							'post_category'  => array( 1 ),
+							'post_content'   => __( 'Submission', 'wpzoom-forms' ),
+							'meta_input'     => $content
+						) );
+					}
 				}
 			}
 		}
