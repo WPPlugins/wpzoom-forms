@@ -13,7 +13,7 @@
  * Description: Simple, user-friendly contact form plugin for WordPress that utilizes Gutenberg blocks for easy form building and customization.
  * Author:      WPZOOM
  * Author URI:  https://www.wpzoom.com
- * Version:     1.1.2
+ * Version:     1.1.3
  * License:     GPL2+
  * License URI: http://www.gnu.org/licenses/gpl-2.0.txt
  */
@@ -61,7 +61,7 @@ class WPZOOM_Forms {
 	 * @access public
 	 * @since  1.0.0
 	 */
-	public const VERSION = '1.1.2';
+	public const VERSION = '1.1.3';
 
 	/**
 	 * Whether the plugin has been initialized.
@@ -2060,3 +2060,10 @@ if( ! function_exists ( 'wpzoom_forms_load_files' ) ) {
 	add_action( 'plugin_loaded', 'wpzoom_forms_load_files' );
 }
 
+
+/**
+ * Check if the Elementor Page Builder is enabled load the widget
+ */
+if ( defined( 'ELEMENTOR_VERSION' ) && is_callable( 'Elementor\Plugin::instance' ) ) {
+	require_once 'elementor/wpzoom-forms-elementor.php';
+}
