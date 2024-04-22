@@ -16,7 +16,7 @@ const Save = ( { attributes } ) => {
 		</label> }
 
 		<select
-			name={ id }
+			name={ multiple ? `${id}[]` : id }
 			id={ id }
 			required={ !! required }
 			multiple={ !! multiple }

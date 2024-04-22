@@ -26,14 +26,44 @@ registerPlugin( 'wpzoom-forms-document-settings', {
 		const postID = useSelect( select => select( 'core/editor' ).getCurrentPostId(), [] );
 		const postType = useSelect( select => select( 'core/editor' ).getCurrentPostType(), [] );
 		const [ meta, setMeta ] = useEntityProp( 'postType', postType, 'meta' );
-		const formMethod = meta[ '_form_method' ] || 'email';
-		const formEmail = meta[ '_form_email' ] || ( typeof wpzf_formblock !== 'undefined' && 'admin_email' in wpzf_formblock ? wpzf_formblock.admin_email : '' );
+		const formMethod  = meta[ '_form_method' ] || 'email';
+		const formEmail   = meta[ '_form_email' ] || ( typeof wpzf_formblock !== 'undefined' && 'admin_email' in wpzf_formblock ? wpzf_formblock.admin_email : '' );
+		const formSubject = meta[ '_form_subject' ] || '';
 		const [ hasCopiedShortcode, setHasCopiedShortcode ] = useState( false );
 		const copyBtnStyle = { minHeight: '30px', height: 'auto', minWidth: 'fit-content', margin: '0px 0px 8px 0px' };
 
 		if ( hasCopiedShortcode ) {
 			copyBtnStyle.backgroundColor = 'green';
 		}
+
+		// Function to check if 'wpzoom-forms/text-plain-field' block with subject attribute is present
+		const isTextPlainFieldWithSubject = useSelect(select => {
+			const blocks = select('core/block-editor').getBlocks();
+
+			// Helper function to check if any inner block has the desired attributes
+			const hasDesiredInnerBlock = (innerBlocks) => {
+				return innerBlocks.some(innerBlock => {
+					if (innerBlock.name === 'wpzoom-forms/text-plain-field' && innerBlock.attributes.subject === true) {
+						return true;
+					}
+					if (innerBlock.innerBlocks && innerBlock.innerBlocks.length > 0) {
+						return hasDesiredInnerBlock(innerBlock.innerBlocks);
+					}
+					return false;
+				});
+			};
+
+			// Iterate through all blocks and their inner blocks
+			return blocks.some(block => {
+				if (block.name === 'wpzoom-forms/text-plain-field' && block.attributes.subject === true) {
+					return true;
+				}
+				if (block.innerBlocks && block.innerBlocks.length > 0) {
+					return hasDesiredInnerBlock(block.innerBlocks);
+				}
+				return false;
+			});
+		}, []);		
 
 		return <>
 			<WelcomeGuide/>
@@ -66,6 +96,18 @@ registerPlugin( 'wpzoom-forms-document-settings', {
 					placeholder={ __( 'someone@somedomain.com', 'wpzoom-forms' ) }
 					onChange={ value => setMeta( { ...meta, '_form_email': value } ) }
 				/> }
+
+				<TextControl
+					type="text"
+					label={ __( 'Email Subject', 'wpzoom-forms' ) }
+					value={ formSubject }
+					placeholder={ __( 'New Form Submission', 'wpzoom-forms' ) }
+					onChange={ value => setMeta( { ...meta, '_form_subject': value } ) }
+					disabled={ isTextPlainFieldWithSubject } // Disable the field if the conditions are met
+				/>
+				{ isTextPlainFieldWithSubject && (
+					<note><i>{ __( 'Your form already includes a field that is marked as the Subject. Uncheck its "Is Subject" option if you want to set a custom subject here.', 'wpzoom-forms' ) }</i></note>
+				) }
 			</PluginDocumentSettingPanel>
 
 			<PluginDocumentSettingPanel
@@ -153,7 +195,7 @@ registerBlockType( 'wpzoom-forms/form', {
 <path fill-rule="evenodd" clip-rule="evenodd" d="M100 50H200V100H100V50ZM100 150V100H50V250H100V200H150V150H100Z" fill="#1FDE91"/>
 </svg> ),
 	category:    'wpzoom-forms',
-	supports:    { align: true, html: false },
+	supports:    { align: true, html: false, multiple: false },
 	example:     {},
 	edit:        () => {
 		const blockProps = useBlockProps( { className: 'wpzoom-forms_form' } );
@@ -168,6 +210,7 @@ registerBlockType( 'wpzoom-forms/form', {
 					'wpzoom-forms/text-phone-field',
 					'wpzoom-forms/textarea-field',
 					'wpzoom-forms/select-field',
+					'wpzoom-forms/multi-checkbox-field',
 					'wpzoom-forms/checkbox-field',
 					'wpzoom-forms/radio-field',
 					'wpzoom-forms/label-field',
