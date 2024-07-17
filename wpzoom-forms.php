@@ -13,7 +13,7 @@
  * Description: Simple, user-friendly contact form plugin for WordPress that utilizes Gutenberg blocks for easy form building and customization.
  * Author:      WPZOOM
  * Author URI:  https://www.wpzoom.com
- * Version:     1.2.0
+ * Version:     1.2.1
  * License:     GPL2+
  * License URI: http://www.gnu.org/licenses/gpl-2.0.txt
  */
@@ -61,7 +61,7 @@ class WPZOOM_Forms {
 	 * @access public
 	 * @since  1.0.0
 	 */
-	public const VERSION = '1.2.0';
+	public const VERSION = '1.2.1';
 
 	/**
 	 * Whether the plugin has been initialized.
@@ -821,7 +821,7 @@ class WPZOOM_Forms {
 	 */
 	public function block_frontend_assets() {
 
-		if( self::has_block( 'wpzoom-forms/datepicker-field' ) ) {
+		if( self::has_block( 'wpzoom-forms/datepicker-field' ) || self::has_elementor_widget() || self::has_cpt_form_shortcode() ) {
 			wp_enqueue_style( 'wpzoom-forms-css-frontend-flatpickr' );
 			wp_enqueue_script( 'wpzoom-forms-js-frontend-flatpickr' );
 			wp_enqueue_script( 'wpzoom-forms-js-frontend-datepicker' );
@@ -862,6 +862,68 @@ class WPZOOM_Forms {
 		
 		return false;
 	
+	}
+
+	// Check the form exists in the elementor posts content
+	public static function has_elementor_widget( $post_id = 0 ) {
+
+		if ( ! defined( 'ELEMENTOR_VERSION' ) && ! is_callable( 'Elementor\Plugin::instance' ) ) {
+			return false;
+		}
+
+		$post_id = $post_id > 0 ? $post_id : get_the_ID();
+
+		$elementor_data = get_post_meta( $post_id, '_elementor_data' );
+
+		if ( isset( $elementor_data[0] ) && is_string( $elementor_data[0] ) ) {
+
+			$regExp = '/"widgetType":"([^"]*)/i';
+			$outputArray = array();
+
+			// Define the pattern to match the shortcode
+			$scPattern = '/\[wpzf_form([^\]]*)\]/';
+			preg_match_all( $scPattern, $elementor_data[0], $matches );
+
+			// Check if any matches are found
+			if ( ! empty( $matches[0] ) ) {
+				return true;
+			}
+	
+			if ( preg_match_all( $regExp, $elementor_data[0], $outputArray, PREG_SET_ORDER) ) {}
+
+			foreach( $outputArray as $found ) {
+				if( in_array( 'wpzoom-forms-widget-cpt', $found ) ) {
+					return true;
+				}
+			}
+
+		}
+
+		return false;
+	}
+
+	/**
+	 * Check the post content has cpt form shortcode
+	 *
+	 * @since  1.2.0
+	 * @param  int         $post_id The post ID.
+	 * @param  boolean|int $content The post content.
+	 * @return boolean     Return true if post content has cpt form shortcode, else return false.
+	 */
+	public static function has_cpt_form_shortcode( $post_id = 0, $content = '' ) {
+		
+		$post_id = $post_id > 0 ? $post_id : get_the_ID();
+		
+		if ( empty( $content ) ) {
+			$content = get_post_field( 'post_content', $post_id );
+		}
+
+		if ( $content ) {			
+			if ( has_shortcode( $content, 'wpzf_form' ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1970,7 +2032,7 @@ class WPZOOM_Forms {
 				$fallback_email = trim( get_option( 'admin_email' ) );
 				$sendto         = sanitize_email( false !== $form_email && ! empty( $form_email ) && filter_var( $form_email, FILTER_VALIDATE_EMAIL ) ? $form_email : $fallback_email );
 
-				if ( 'email' == $form_method ) {
+				if ( 'email' == $form_method || 'combined' == $form_method ) {
 					$email_body = '<html>
 						<head>
 							<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
@@ -2128,7 +2190,8 @@ class WPZOOM_Forms {
 					if ( $this->not_spam( $details ) ) {
 						$success = wp_mail( $sendto, $subjectline, $email_body, $headers );
 					}
-				} elseif ( 'db' == $form_method ) {
+				} 
+				if ( 'db' == $form_method || 'combined' == $form_method ) {
 					$content = array(
 						'_wpzf_form_id' => $form_id,
 						'_wpzf_fields'  => array()
