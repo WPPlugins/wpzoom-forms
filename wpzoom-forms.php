@@ -10,10 +10,10 @@
  * @wordpress-plugin
  * Plugin Name: WPZOOM Forms
  * Plugin URI:  https://www.wpzoom.com/plugins/wpzoom-forms
- * Description: Simple, user-friendly contact form plugin for WordPress that utilizes Gutenberg blocks for easy form building and customization.
+ * Description: Simple, user-friendly contact form plugin for WordPress with a dedicated drag-and-drop builder.
  * Author:      WPZOOM
  * Author URI:  https://www.wpzoom.com
- * Version:     1.3.2
+ * Version:     2.0.13
  * License:     GPL2+
  * License URI: http://www.gnu.org/licenses/gpl-2.0.txt
  */
@@ -34,6 +34,28 @@ define( 'WPZOOM_FORMS_PLUGIN_DIR', dirname( WPZOOM_FORMS_PLUGIN_BASE ) );
 
 define( 'WPZOOM_FORMS_PATH', plugin_dir_path( WPZOOM_FORMS__FILE__ ) );
 define( 'WPZOOM_FORMS_URL', plugin_dir_url( WPZOOM_FORMS__FILE__ ) );
+
+
+// WPZOOM Notice Center (submodule at classes/notice-center).
+$wpz_notice_center_path = WPZOOM_FORMS_PATH . 'classes/notice-center/';
+$wpz_notice_center_url  = WPZOOM_FORMS_URL . 'classes/notice-center/';
+if ( is_admin() && ! class_exists( 'WPZOOM_Notice_Center' ) && file_exists( $wpz_notice_center_path . 'notice-center.php' ) ) {
+	require_once $wpz_notice_center_path . 'notice-center.php';
+	WPZOOM_Notice_Center::get_instance()->set_assets( array(
+		'css_url' => $wpz_notice_center_url . 'assets/notice-center.css',
+		'js_url'  => $wpz_notice_center_url . 'assets/notice-center.js',
+	) );
+}
+
+add_filter( 'wpzoom_notice_center_strings', 'wpzoom_forms_notice_center_strings' );
+function wpzoom_forms_notice_center_strings( $strings ) {
+	return array_merge( (array) $strings, array(
+		'title'          => __( 'WPZOOM Notice Center', 'wpzoom-forms' ),
+		'subtitle'       => __( 'Stay updated with the latest from WPZOOM products and services!', 'wpzoom-forms' ),
+		'dismiss'        => __( 'Dismiss this notice', 'wpzoom-forms' ),
+		'dismiss_screen' => __( 'Dismiss this notice.', 'wpzoom-forms' ),
+	) );
+}
 
 // Instance the plugin
 $wpzoom_forms = new WPZOOM_Forms();
@@ -177,6 +199,9 @@ class WPZOOM_Forms {
 			add_action( 'restrict_manage_posts',                       array( $this, 'custom_filter_by_form' ),           10 );
 			add_action( 'parse_query',                                 array( $this, 'filter_posts_by_form' ),            10 );
 
+			// Upsell notice for PRO version (via WPZOOM Notice Center)
+			add_filter( 'wpzoom_notice_center_notices',                array( $this, 'register_upsell_notice' ) );
+
 			register_post_type(
 				'wpzf-form',
 				array(
@@ -217,9 +242,9 @@ class WPZOOM_Forms {
 					'show_in_rest'        => true,
 					'menu_position'       => 30,
 					'menu_icon'           => 'data:image/svg+xml;base64,' . base64_encode('<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path fillRule="evenodd" clipRule="evenodd" d="M7.33333 2H20.6667V22H4V5.33333H7.33333V2ZM17.3333 5.33333H10.6667V8.66667H7.33333V18.6667H10.6667V15.3333H14V12H10.6667V8.66667H17.3333V5.33333Z" fill="#a7aaad"/></svg>'),
-					'supports'            => array( 'title', 'editor', 'custom-fields' )
-				)
-			);
+						'supports'            => array( 'title', 'editor', 'custom-fields', 'revisions' )
+					)
+				);
 			
 			register_post_type(
 				'wpzf-submission',
@@ -265,11 +290,15 @@ class WPZOOM_Forms {
 					'menu_position'       => 31,
 					'menu_icon'           => 'dashicons-email-alt2',
 					'supports'            => array( '' ),
+					// Submissions hold visitors' personal data and are stored without an
+					// owner, so core's "own posts only" list filter never applies to them.
+					// Gate the whole screen on the "others" capabilities instead, which
+					// keeps it to Editors and Administrators.
 					'capabilities'        => array(
 						'create_posts'  => 'do_not_allow',
 						'publish_posts' => 'do_not_allow',
-						'edit_posts'    => 'edit_posts',
-						'delete_posts'  => 'delete_posts'
+						'edit_posts'    => 'edit_others_posts',
+						'delete_posts'  => 'delete_others_posts'
 					),
 					'map_meta_cap'        => true
 				)
@@ -397,11 +426,11 @@ class WPZOOM_Forms {
 				'post_status'  => 'publish',
 				'post_title'   => __( 'Example Form', 'wpzoom-forms' ),
 				'post_content' => '<!-- wp:wpzoom-forms/form -->
-<div class="wp-block-wpzoom-forms-form"><!-- wp:wpzoom-forms/text-name-field {"id":"input_ae87379b"} -->
+<div class="wp-block-wpzoom-forms-form"><!-- wp:wpzoom-forms/text-name-field {"id":"input_ae87379b","name":"Name"} -->
 <label for="input_ae87379b"><span>Name</span><sup class="wp-block-wpzoom-forms-required">*</sup></label><input type="text" name="input_ae87379b" id="input_ae87379b" placeholder="" required class="wp-block-wpzoom-forms-text-name-field"/>
 <!-- /wp:wpzoom-forms/text-name-field -->
 
-<!-- wp:wpzoom-forms/text-email-field {"id":"input_8468ae36"} -->
+<!-- wp:wpzoom-forms/text-email-field {"id":"input_8468ae36","name":"Email"} -->
 <label for="input_8468ae36"><span>Email</span><sup class="wp-block-wpzoom-forms-required">*</sup></label><input type="email" name="input_8468ae36" id="input_8468ae36" placeholder="" required data-replyto="false" class="wp-block-wpzoom-forms-text-email-field"/>
 <!-- /wp:wpzoom-forms/text-email-field -->
 
@@ -409,8 +438,8 @@ class WPZOOM_Forms {
 <label for="input_85d61063"><span>Subject</span><sup class="wp-block-wpzoom-forms-required">*</sup></label><input type="text" name="input_85d61063" id="input_85d61063" placeholder="" required data-subject="true" class="wp-block-wpzoom-forms-text-plain-field"/>
 <!-- /wp:wpzoom-forms/text-plain-field -->
 
-<!-- wp:wpzoom-forms/textarea-field {"id":"input_d8cf917c"} -->
-<label for="input_d8cf917c"><span>Message</span></label><textarea name="input_d8cf917c" id="input_d8cf917c" cols="55" rows="10" placeholder="" class="wp-block-wpzoom-forms-textarea-field"></textarea>
+<!-- wp:wpzoom-forms/textarea-field {"id":"input_7f6bf203","name":"Message"} -->
+<label for="input_7f6bf203"><span>Message</span></label><textarea name="input_7f6bf203" id="input_7f6bf203" cols="55" rows="10" placeholder="" class="wp-block-wpzoom-forms-textarea-field"></textarea>
 <!-- /wp:wpzoom-forms/textarea-field -->
 
 <!-- wp:columns {"verticalAlignment":"center"} -->
@@ -761,10 +790,19 @@ class WPZOOM_Forms {
 		add_submenu_page(
 			'edit.php?post_type=wpzf-form',
 			$page_title,
-            '<span style="color:#3496fe; font-weight: 600;">' . esc_html__( 'UPGRADE', 'wpzoom-forms' ) . ' &rarr; <span class="wpz-premium-badge" style="background-color: #3496fe; color: #fff; margin-left: 3px; font-size: 11px; min-height: 16px;  border-radius: 8px; display: inline-block; font-weight: 600; line-height: 1.6; padding: 0 8px">PRO</span></span>',
+            '<span style="color:#3496fe; font-weight: 600;">' . esc_html__( 'UPGRADE', 'wpzoom-forms' ) . ' &rarr; <span class="wpz-premium-badge" style="background-color: #3496fe; color: #fff; margin-left: 3px; font-size: 9px; min-height: 14px; border-radius: 3px; display: inline-block; font-weight: 600; line-height: 1.4; padding: 0 5px">PRO</span></span>',
 			'manage_options',
-			'wpzf-upsell',
+			'wpzf-pro-page',
 			array( $this, 'render_upsell_page' )
+		);
+
+		add_submenu_page(
+			'edit.php?post_type=wpzf-form',
+			esc_html__( 'Import & Export', 'wpzoom-forms' ),
+			esc_html__( 'Import & Export', 'wpzoom-forms' ) . ' <span class="wpz-premium-badge" style="background-color: #3496fe; color: #fff; margin-left: 3px; font-size: 9px; min-height: 14px; border-radius: 3px; display: inline-block; font-weight: 600; line-height: 1.4; padding: 0 5px">PRO</span>',
+			'edit_posts',
+			'wpzf-import',
+			array( $this, 'render_import_export_upsell_page' )
 		);
 
 	}
@@ -790,7 +828,7 @@ class WPZOOM_Forms {
 
 		$current_page = get_current_screen()->id;
 
-		if ( 'edit-wpzf-form' == $current_page || 'wpzf-form' == $current_page || 'edit-wpzf-submission' == $current_page || 'wpzf-submission' == $current_page || 'wpzf-form_page_wpzf-settings' == $current_page || 'wpzf-form_page_wpzoom-forms-pro-license' == $current_page || 'wpzf-form_page_wpzf-upsell' == $current_page ) {
+		if ( 'edit-wpzf-form' == $current_page || 'wpzf-form' == $current_page || 'edit-wpzf-submission' == $current_page || 'wpzf-submission' == $current_page || 'wpzf-form_page_wpzf-settings' == $current_page || 'wpzf-form_page_wpzoom-forms-pro-license' == $current_page || 'wpzf-form_page_wpzf-pro-page' == $current_page || 'wpzf-form_page_wpzf-import' == $current_page ) {
 			wp_enqueue_style(
 				'wpzoom-forms-css-backend-main',
 				trailingslashit( $this->main_dir_url ) . 'main/backend/style.css',
@@ -837,6 +875,8 @@ class WPZOOM_Forms {
 				)
 			);
 
+			wp_set_script_translations( 'wpzoom-forms-js-backend-main', 'wpzoom-forms' );
+
 			wp_register_style(
 				'wpzoom-forms-css-backend-main',
 				trailingslashit( $this->main_dir_url ) . 'main/backend/style.css',
@@ -861,6 +901,8 @@ class WPZOOM_Forms {
 				)
 			);
 
+			wp_set_script_translations( 'wpzoom-forms-js-backend-formblock', 'wpzoom-forms' );
+
 			wp_register_style(
 				'wpzoom-forms-css-backend-formblock',
 				trailingslashit( $this->main_dir_url ) . 'form-block/backend/style.css',
@@ -868,6 +910,57 @@ class WPZOOM_Forms {
 				WPZOOM_FORMS_VERSION
 			);
 		}
+	}
+
+	/**
+	 * Get normalized spam protection settings and whether the selected method is fully configured.
+	 *
+	 * @access private
+	 * @return array
+	 * @since  1.3.7
+	 */
+	public function get_spam_protection_config() {
+		$service = sanitize_text_field( (string) WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_service' ) );
+		$type    = sanitize_text_field( (string) WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_type' ) );
+
+		if ( ! in_array( $service, array( 'none', 'recaptcha', 'turnstile' ), true ) ) {
+			$service = 'none';
+		}
+
+		if ( ! in_array( $type, array( 'v2', 'v3' ), true ) ) {
+			$type = 'v2';
+		}
+
+		$recaptcha_v2_site_key   = trim( sanitize_text_field( (string) WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_site_key' ) ) );
+		$recaptcha_v2_secret_key = trim( sanitize_text_field( (string) WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_secret_key' ) ) );
+		$recaptcha_v3_site_key   = trim( sanitize_text_field( (string) WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_site_key_v3' ) ) );
+		$recaptcha_v3_secret_key = trim( sanitize_text_field( (string) WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_secret_key_v3' ) ) );
+		$turnstile_site_key      = trim( sanitize_text_field( (string) WPZOOM_Forms_Settings::get( 'wpzf_global_turnstile_site_key' ) ) );
+		$turnstile_secret_key    = trim( sanitize_text_field( (string) WPZOOM_Forms_Settings::get( 'wpzf_global_turnstile_secret_key' ) ) );
+
+		$active_service = 'none';
+
+		if ( 'recaptcha' === $service ) {
+			if ( 'v3' === $type && ! empty( $recaptcha_v3_site_key ) && ! empty( $recaptcha_v3_secret_key ) ) {
+				$active_service = 'recaptcha';
+			} elseif ( 'v2' === $type && ! empty( $recaptcha_v2_site_key ) && ! empty( $recaptcha_v2_secret_key ) ) {
+				$active_service = 'recaptcha';
+			}
+		} elseif ( 'turnstile' === $service && ! empty( $turnstile_site_key ) && ! empty( $turnstile_secret_key ) ) {
+			$active_service = 'turnstile';
+		}
+
+		return array(
+			'service'                 => $service,
+			'type'                    => $type,
+			'active_service'          => $active_service,
+			'recaptcha_v2_site_key'   => $recaptcha_v2_site_key,
+			'recaptcha_v2_secret_key' => $recaptcha_v2_secret_key,
+			'recaptcha_v3_site_key'   => $recaptcha_v3_site_key,
+			'recaptcha_v3_secret_key' => $recaptcha_v3_secret_key,
+			'turnstile_site_key'      => $turnstile_site_key,
+			'turnstile_secret_key'    => $turnstile_secret_key,
+		);
 	}
 
 	/**
@@ -879,43 +972,46 @@ class WPZOOM_Forms {
 	 */
 	public function register_frontend_assets() {
 
-		$depends         = array( 'jquery' );
-		$enableRecaptcha = WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_service' );
-		$recaptchaType   = ! empty( WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_type' ) ) ? WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_type' ) : 'v2';
-		$site_key        = ! empty( WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_site_key' ) ) ? esc_attr( sanitize_text_field( WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_site_key' ) ) ) : '';
+		$depends       = array( 'jquery' );
+		$captcha       = $this->get_spam_protection_config();
+		$captcha_type  = $captcha['type'];
+		$active_method = $captcha['active_service'];
 
-		if ( 'recaptcha' == $enableRecaptcha ) {
+		if ( ! is_admin() ) {
+			if ( 'recaptcha' === $active_method ) {
+				$site_key = ( 'v3' === $captcha_type ) ? $captcha['recaptcha_v3_site_key'] : $captcha['recaptcha_v2_site_key'];
 
-			if( 'v2' == $recaptchaType ) {
+				if ( 'v2' === $captcha_type ) {
+					wp_register_script(
+						'google-recaptcha',
+						'https://www.google.com/recaptcha/api.js',
+						array(),
+						WPZOOM_FORMS_VERSION,
+						true
+					);
+				}
+				elseif ( 'v3' === $captcha_type ) {
+					wp_register_script(
+						'google-recaptcha',
+						"https://www.google.com/recaptcha/api.js?render={$site_key}",
+						array(),
+						WPZOOM_FORMS_VERSION,
+						true
+					);
+				}
+
+				$depends[] = 'google-recaptcha';
+			} elseif ( 'turnstile' === $active_method ) {
 				wp_register_script(
-					'google-recaptcha',
-					'https://www.google.com/recaptcha/api.js',
+					'turnstile-recaptcha',
+					'https://challenges.cloudflare.com/turnstile/v0/api.js',
 					array(),
-					WPZOOM_FORMS_VERSION,
-					true
+					null,
+					array( 'strategy' => 'defer' ),
 				);
-			}
-			elseif( 'v3' == $recaptchaType ) {
-				wp_register_script(
-					'google-recaptcha',
-					"https://www.google.com/recaptcha/api.js?render={$site_key}",
-					array(),
-					WPZOOM_FORMS_VERSION,
-					true
-				);
-			}
 
-			$depends[] = 'google-recaptcha';
-		} elseif ( 'turnstile' == $enableRecaptcha ) {
-			wp_register_script(
-				'turnstile-recaptcha',
-				'https://challenges.cloudflare.com/turnstile/v0/api.js',
-				array(),
-				null,
-				array( 'strategy' => 'defer' ),
-			);
-
-			$depends[] = 'turnstile-recaptcha';
+				$depends[] = 'turnstile-recaptcha';
+			}
 		}
 		
 		wp_register_script(
@@ -923,7 +1019,10 @@ class WPZOOM_Forms {
 			trailingslashit( $this->dist_dir_url ) . 'assets/frontend/js/script.js',
 			$depends,
 			WPZOOM_FORMS_VERSION,
-			true
+			array(
+				'in_footer' => true,
+				'strategy'  => 'defer',
+			)
 		);
 
 		$use_theme_style = boolval( WPZOOM_Forms_Settings::get( 'wpzf_use_theme_styles' ) );
@@ -949,7 +1048,10 @@ class WPZOOM_Forms {
 			trailingslashit( $this->dist_dir_url ) . 'assets/frontend/flatpickr/js/flatpickr.js',
 			array( 'jquery' ),
 			WPZOOM_FORMS_VERSION,
-			true
+			array(
+				'in_footer' => true,
+				'strategy'  => 'defer',
+			)
 		);
 
 		wp_register_script(
@@ -957,7 +1059,10 @@ class WPZOOM_Forms {
 			trailingslashit( $this->dist_dir_url ) . 'assets/frontend/js/datepicker.js',
 			array( 'wpzoom-forms-js-frontend-flatpickr' ),
 			WPZOOM_FORMS_VERSION,
-			true
+			array(
+				'in_footer' => true,
+				'strategy'  => 'defer',
+			)
 		);
 	}
 
@@ -1160,10 +1265,13 @@ class WPZOOM_Forms {
 	 */
 	public function post_list_columns_submit( $columns ) {
 		return array(
-			'cb'   => $columns['cb'],
-			'desc' => __( 'Submission', 'wpzoom-forms' ),
-			'form' => __( 'Form', 'wpzoom-forms' ),
-			'date' => $columns['date']
+			'cb'            => $columns['cb'],
+			'submission_id' => __( 'ID', 'wpzoom-forms' ),
+			'name'          => __( 'Name', 'wpzoom-forms' ),
+			'email'         => __( 'Email', 'wpzoom-forms' ),
+			'subject'       => __( 'Subject', 'wpzoom-forms' ),
+			'form'          => __( 'Form', 'wpzoom-forms' ),
+			'date'          => $columns['date']
 		);
 	}
 
@@ -1176,7 +1284,7 @@ class WPZOOM_Forms {
 	 * @since  1.0.0
 	 */
 	public function post_list_sortable_columns_submit( $columns ) {
-		$columns['desc'] = 'wpzf_desc';
+		$columns['submission_id'] = 'ID';
 		$columns['form'] = 'wpzf_form';
 
 		return $columns;
@@ -1253,7 +1361,7 @@ class WPZOOM_Forms {
 	public function post_list_custom_columns_form( $column, $post_id ) {
 
 		if ( 'shortcode' == $column ) {
-			printf( '<input type="text" value="[wpzf_form id=&quot;%s&quot;]" readonly />', $post_id );
+			printf( '<input type="text" value="[wpzf_form id=&quot;%d&quot;]" readonly />', absint( $post_id ) );
 		}
 
 		if( 'responses' == $column ) {
@@ -1279,7 +1387,9 @@ class WPZOOM_Forms {
 				$forms_count = $responses->post_count;
 			}
 
-			if( 0 < $forms_count )  {
+			$submission_type = get_post_type_object( 'wpzf-submission' );
+
+			if( 0 < $forms_count && $submission_type && current_user_can( $submission_type->cap->edit_posts ) )  {
 				printf( '<a href="%s">%s</a>', admin_url( 'edit.php?post_type=wpzf-submission&&form_id_filter=' . $post_id ), $forms_count );
 			} else {
 				echo $forms_count;
@@ -1298,33 +1408,130 @@ class WPZOOM_Forms {
 	 * @since  1.0.0
 	 */
 	public function post_list_custom_columns_submit( $column, $post_id ) {
-		if ( 'desc' == $column ) {
-			$data = get_post_meta( $post_id, '_wpzf_fields', true );
-			$title = __( '[Unknown]', 'wpzoom-forms' );
+		// Never print a submission's data for someone who can't open it.
+		if ( ! current_user_can( 'edit_post', $post_id ) ) {
+			return;
+		}
 
-			if ( ! is_null( $data ) && false !== $data && is_array( $data ) && ! empty( $data ) ) {
-				$title = '';
+		$fields = get_post_meta( $post_id, '_wpzf_fields', true );
 
-				foreach ( $data as $name => $value ) {
-					$title .= '<span class="field-name">' . esc_html( substr( $name, 0, 250 ) ) . ( strlen( $name ) > 250 ? '&hellip;' : '' ) . '</span>
-					           <span class="field-value">' . esc_html( substr( $value, 0, 250 ) ) . ( strlen( $value ) > 250 ? '&hellip;' : '' ) . '</span>';
+		switch ( $column ) {
+			case 'submission_id':
+				printf(
+					'<strong><a href="%s" class="row-title">%s #%s</a></strong>',
+					esc_url( get_edit_post_link( $post_id ) ),
+					esc_html__( 'Submission', 'wpzoom-forms' ),
+					esc_html( $post_id )
+				);
+				break;
+
+			case 'name':
+				$name_found = false;
+
+				if ( ! empty( $fields ) && is_array( $fields ) ) {
+					// Common name field patterns
+					$name_patterns = array( 'name', 'full_name', 'first_name', 'last_name', 'fullname', 'your_name' );
+
+					foreach ( $fields as $name => $value ) {
+						$field_name = strtolower( $name );
+						foreach ( $name_patterns as $pattern ) {
+							if ( strpos( $field_name, $pattern ) !== false && ! empty( $value ) ) {
+								echo '<strong>' . esc_html( $value ) . '</strong>';
+								$name_found = true;
+								break 2;
+							}
+						}
+					}
 				}
-			}
 
-			printf( '<a href="%s" class="row-title">%s</a>', esc_url( get_edit_post_link( $post_id ) ), $title );
-		} elseif ( 'form' == $column ) {
-			$form_id = intval( get_post_meta( $post_id, '_wpzf_form_id', true ) );
-			$form_name = __( '[Unknown]', 'wpzoom-forms' );
-
-			if ( $form_id > 0 ) {
-				$form_name = $form_id;
-
-				if ( ! is_null( get_post( $form_id ) ) ) {
-					$form_name = '<a href="' . esc_url( get_edit_post_link( $form_id ) ) . '">' . get_the_title( $form_id ) . '</a>';
+				if ( ! $name_found ) {
+					echo '&mdash;';
 				}
-			}
+				break;
 
-			echo wp_kses( $form_name, array( 'a' => array( 'href' => array() ) ) );
+			case 'email':
+				$email_found = false;
+
+				if ( ! empty( $fields ) && is_array( $fields ) ) {
+					// Common email field patterns
+					$email_patterns = array( 'email', 'e-mail', 'mail', 'email_address', 'your_email' );
+
+					foreach ( $fields as $name => $value ) {
+						$field_name = strtolower( $name );
+						foreach ( $email_patterns as $pattern ) {
+							if ( strpos( $field_name, $pattern ) !== false && ! empty( $value ) ) {
+								echo '<a href="mailto:' . esc_attr( $value ) . '">' . esc_html( $value ) . '</a>';
+								$email_found = true;
+								break 2;
+							}
+						}
+					}
+				}
+
+				if ( ! $email_found ) {
+					echo '&mdash;';
+				}
+				break;
+
+			case 'subject':
+				$subject_found = false;
+
+				if ( ! empty( $fields ) && is_array( $fields ) ) {
+					// First try to find a subject field
+					foreach ( $fields as $name => $value ) {
+						if ( stripos( $name, 'subject' ) !== false || stripos( $name, 'title' ) !== false || stripos( $name, 'topic' ) !== false ) {
+							echo esc_html( $value );
+							$subject_found = true;
+							break;
+						}
+					}
+
+					// If no subject field found, show first non-empty field (likely message)
+					if ( ! $subject_found ) {
+						foreach ( $fields as $name => $value ) {
+							// Skip name and email fields
+							$field_name = strtolower( $name );
+							if ( strpos( $field_name, 'name' ) !== false || strpos( $field_name, 'email' ) !== false ) {
+								continue;
+							}
+							if ( ! empty( $value ) ) {
+								echo esc_html( wp_trim_words( $value, 10, '...' ) );
+								$subject_found = true;
+								break;
+							}
+						}
+					}
+				}
+
+				if ( ! $subject_found ) {
+					echo '&mdash;';
+				}
+				break;
+
+			case 'form':
+				$form_id = intval( get_post_meta( $post_id, '_wpzf_form_id', true ) );
+				$form_name = __( '[Unknown]', 'wpzoom-forms' );
+
+				if ( $form_id > 0 ) {
+					$form_post = get_post( $form_id );
+
+					if ( ! is_null( $form_post ) && 'wpzf-form' === $form_post->post_type ) {
+						$form_title = get_the_title( $form_id );
+
+						if ( ! empty( $form_title ) && 'trash' !== $form_post->post_status ) {
+							$form_name = '<a href="' . esc_url( get_edit_post_link( $form_id ) ) . '">' . esc_html( $form_title ) . '</a>';
+						} elseif ( 'trash' === $form_post->post_status ) {
+							$form_name = sprintf(
+								'<span style="color: #d63638;">%s</span> <small>(%s)</small>',
+								esc_html( $form_title ?: __( 'Untitled Form', 'wpzoom-forms' ) ),
+								esc_html__( 'Trashed', 'wpzoom-forms' )
+							);
+						}
+					}
+				}
+
+				echo wp_kses( $form_name, array( 'a' => array( 'href' => array() ), 'span' => array( 'style' => array() ), 'small' => array() ) );
+				break;
 		}
 	}
 
@@ -1339,7 +1546,7 @@ class WPZOOM_Forms {
 	 */
 	public function post_list_primary_column( $default, $screen ) {
 		if ( 'edit-wpzf-submission' == $screen ) {
-			$default = 'desc';
+			$default = 'submission_id';
 		}
 
 		return $default;
@@ -1390,7 +1597,11 @@ class WPZOOM_Forms {
 			$wp_meta_boxes = array(
 				'wpzf-submission' => array(
 					'advanced' => array(),
-					'side'     => array(),
+					'side'     => array(
+						'high' => array(
+							'wpzf-submission-details-mb' => $wp_meta_boxes['wpzf-submission']['side']['high']['wpzf-submission-details-mb']
+						)
+					),
 					'normal'   => array(
 						'high' => array(
 							'wpzf-submission-mb' => $wp_meta_boxes['wpzf-submission']['normal']['high']['wpzf-submission-mb']
@@ -1399,7 +1610,7 @@ class WPZOOM_Forms {
 				)
 			);
 
-			add_screen_option( 'layout_columns', array( 'max' => 1, 'default' => 1 ) );
+			add_screen_option( 'layout_columns', array( 'max' => 2, 'default' => 2 ) );
 		}
 	}
 
@@ -1453,6 +1664,15 @@ class WPZOOM_Forms {
 	 */
 	public function add_meta_boxes() {
 		add_meta_box(
+			'wpzf-submission-details-mb',
+			__( 'Submission Details', 'wpzoom-forms' ),
+			array( $this, 'submission_meta_box_details' ),
+			'wpzf-submission',
+			'side',
+			'high'
+		);
+
+		add_meta_box(
 			'wpzf-submission-mb',
 			__( 'Submission', 'wpzoom-forms' ),
 			array( $this, 'submission_meta_box' ),
@@ -1460,6 +1680,131 @@ class WPZOOM_Forms {
 			'normal',
 			'high'
 		);
+	}
+
+	/**
+	 * Outputs the content for the submission details sidebar meta box.
+	 *
+	 * @access public
+	 * @return void
+	 * @since  1.3.5
+	 */
+	public function submission_meta_box_details() {
+		$post_id = get_the_ID();
+		$post = get_post( $post_id );
+
+		// Get form info
+		$form_id = get_post_meta( $post_id, '_wpzf_form_id', true );
+		$form_name = __( '[Unknown]', 'wpzoom-forms' );
+		$show_form_link = false;
+
+		if ( $form_id > 0 ) {
+			$form_post = get_post( $form_id );
+
+			if ( ! is_null( $form_post ) && 'wpzf-form' === $form_post->post_type ) {
+				$form_title = get_the_title( $form_id );
+
+				if ( ! empty( $form_title ) && 'trash' !== $form_post->post_status ) {
+					$form_name = $form_title;
+					$show_form_link = true;
+				} elseif ( 'trash' === $form_post->post_status ) {
+					$form_name = sprintf(
+						'<span style="color: #d63638;">%s</span> <small>(%s)</small>',
+						$form_title ?: __( 'Untitled Form', 'wpzoom-forms' ),
+						__( 'Trashed', 'wpzoom-forms' )
+					);
+				}
+			}
+		}
+
+		// Get submission date
+		$date = sprintf(
+			__( 'Submitted on %1$s at %2$s', 'wpzoom-forms' ),
+			get_the_date(),
+			get_the_time()
+		);
+
+		// Get trash/delete link
+		$delete_link = '';
+		$action_text = '';
+		if ( current_user_can( 'delete_post', $post_id ) ) {
+			if ( 'trash' === $post->post_status ) {
+				$delete_link = get_delete_post_link( $post_id, '', true );
+				$action_text = __( 'Delete Permanently', 'wpzoom-forms' );
+			} else {
+				$delete_link = get_delete_post_link( $post_id );
+				$action_text = _x( 'Move to Trash', 'verb', 'wpzoom-forms' );
+			}
+		}
+
+		// Output the details
+		?>
+		<style>
+			#wpzf-submission-details-mb {
+				display: block !important;
+			}
+			#wpzf-submission-details-mb .inside {
+				margin: 0;
+				padding: 0;
+			}
+			.wpzf-submission-details {
+				margin: 0;
+				padding: 0;
+				list-style: none;
+				display: block !important;
+			}
+			.wpzf-submission-details li {
+				margin: 0;
+				padding: 8px 12px;
+				border-bottom: 1px solid #eee;
+				display: block;
+				line-height: 1.5;
+			}
+			.wpzf-submission-details li:last-child {
+				border-bottom: none;
+			}
+			.wpzf-submission-details li strong {
+				display: block;
+				margin-bottom: 4px;
+				color: #1d2327;
+			}
+			.wpzf-submission-details .wpzf-submission-actions {
+				padding: 12px;
+			}
+			.wpzf-submission-details .submitdelete {
+				color: #b32d2e;
+				text-decoration: none;
+			}
+			.wpzf-submission-details .submitdelete:hover {
+				color: #a00;
+			}
+		</style>
+		<ul class="wpzf-submission-details">
+			<li>
+				<strong><?php esc_html_e( 'Submission ID:', 'wpzoom-forms' ); ?></strong>
+				#<?php echo esc_html( $post_id ); ?>
+			</li>
+			<li>
+				<strong><?php esc_html_e( 'Form:', 'wpzoom-forms' ); ?></strong>
+				<?php if ( $show_form_link ) : ?>
+					<a href="<?php echo esc_url( get_edit_post_link( $form_id ) ); ?>"><?php echo esc_html( $form_name ); ?></a>
+				<?php else : ?>
+					<?php echo wp_kses_post( $form_name ); ?>
+				<?php endif; ?>
+			</li>
+			<li>
+				<strong><?php esc_html_e( 'Date:', 'wpzoom-forms' ); ?></strong>
+				<?php echo esc_html( $date ); ?>
+			</li>
+			<?php if ( ! empty( $delete_link ) ) : ?>
+			<li class="wpzf-submission-actions">
+				<a href="<?php echo esc_url( $delete_link ); ?>" class="submitdelete deletion">
+					<?php echo esc_html( $action_text ); ?>
+				</a>
+			</li>
+			<?php endif; ?>
+		</ul>
+		<?php
 	}
 
 	/**
@@ -1555,7 +1900,11 @@ class WPZOOM_Forms {
 
 		$current_screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
 
-		if ( is_admin() || ( ! is_null( $current_screen ) && $current_screen->is_block_editor() ) ) return '';
+		// Allow rendering during REST API requests (ServerSideRender / block preview)
+		// and during Elementor's AJAX-driven widget preview in the editor.
+		$is_rest           = defined( 'REST_REQUEST' ) && REST_REQUEST;
+		$is_elementor_ajax = defined( 'DOING_AJAX' ) && DOING_AJAX && isset( $_REQUEST['action'] ) && strpos( sanitize_key( wp_unslash( $_REQUEST['action'] ) ), 'elementor' ) === 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( ( is_admin() && ! $is_rest && ! $is_elementor_ajax ) || ( ! is_null( $current_screen ) && $current_screen->is_block_editor() ) ) return '';
 
 		// Get form ID and validate form exists and is published
 		$form_id = isset( $attributes['formId'] ) ? intval( $attributes['formId'] ) : 0;
@@ -1610,25 +1959,38 @@ class WPZOOM_Forms {
 			return '';
 		}
 
-		$align = isset( $attributes['align'] ) && ! empty( $attributes['align'] ) ? $attributes['align'] : 'none';
+		// The align attribute is printed inside the form's class="" attribute, so it
+		// must be restricted to the known block alignment values — any other value
+		// (e.g. one containing quotes) could break out of the attribute (XSS).
+		// See CVE-2026-66639.
+		$align = isset( $attributes['align'] ) && is_scalar( $attributes['align'] ) ? (string) $attributes['align'] : 'none';
+		if ( ! in_array( $align, array( 'left', 'center', 'right', 'wide', 'full' ), true ) ) {
+			$align = 'none';
+		}
 
 		//Get styles from the block
 
-		$fieldBgColor   = isset( $attributes['fieldBgColor'] ) ? $attributes['fieldBgColor'] : '';
-		$fieldBrdStyle  = isset( $attributes['fieldBrdStyle'] ) ? $attributes['fieldBrdStyle'] : '';
-		$fieldBrdWidth  = isset( $attributes['fieldBrdWidth'] ) ? $attributes['fieldBrdWidth'] . 'px' : '';
-		$fieldBrdRadius = isset( $attributes['fieldBrdRadius'] ) ? $attributes['fieldBrdRadius'] . 'px' : '';
-		$fieldBrdColor  = isset( $attributes['fieldBrdColor'] ) ? $attributes['fieldBrdColor'] : '';
-		$fieldTextColor = isset( $attributes['fieldTextColor'] ) ? $attributes['fieldTextColor'] : '';
-		$labelTextColor = isset( $attributes['labelTextColor'] ) ? $attributes['labelTextColor'] : '';
-		$btnBrdRadius   = isset( $attributes['btnBrdRadius'] ) ? $attributes['btnBrdRadius'] . 'px' : '';
-		$btnBrdStyle    = isset( $attributes['btnBrdStyle'] ) ? $attributes['btnBrdStyle'] : '';
-		$btnTextColor   = isset( $attributes['btnTextColor'] ) ? $attributes['btnTextColor'] : '';
-		$btnBrdWidth    = isset( $attributes['btnBrdWidth'] ) ? $attributes['btnBrdWidth']. 'px' : '';
-		$btnBrdColor    = isset( $attributes['btnBrdColor'] ) ? $attributes['btnBrdColor'] : '';
-		$btnBgColor     = isset( $attributes['btnBgColor'] ) ? $attributes['btnBgColor'] : '';
+		// All style attributes are sanitized before being printed inside the inline
+		// <style> block below. Block attributes are attacker-controllable by any user
+		// who can edit the form/post (e.g. Contributor role), so unsanitized values
+		// would allow breaking out of the <style> tag and injecting scripts (XSS).
+		// See CVE-2026-66639.
+		$fieldBgColor   = isset( $attributes['fieldBgColor'] ) ? $this->sanitize_css_color( $attributes['fieldBgColor'] ) : '';
+		$fieldBrdStyle  = isset( $attributes['fieldBrdStyle'] ) ? $this->sanitize_css_border_style( $attributes['fieldBrdStyle'] ) : '';
+		$fieldBrdWidth  = isset( $attributes['fieldBrdWidth'] ) ? $this->sanitize_css_length( $attributes['fieldBrdWidth'] ) : '';
+		$fieldBrdRadius = isset( $attributes['fieldBrdRadius'] ) ? $this->sanitize_css_length( $attributes['fieldBrdRadius'] ) : '';
+		$fieldBrdColor  = isset( $attributes['fieldBrdColor'] ) ? $this->sanitize_css_color( $attributes['fieldBrdColor'] ) : '';
+		$fieldTextColor = isset( $attributes['fieldTextColor'] ) ? $this->sanitize_css_color( $attributes['fieldTextColor'] ) : '';
+		$labelTextColor = isset( $attributes['labelTextColor'] ) ? $this->sanitize_css_color( $attributes['labelTextColor'] ) : '';
+		$btnBrdRadius   = isset( $attributes['btnBrdRadius'] ) ? $this->sanitize_css_length( $attributes['btnBrdRadius'] ) : '';
+		$btnBrdStyle    = isset( $attributes['btnBrdStyle'] ) ? $this->sanitize_css_border_style( $attributes['btnBrdStyle'] ) : '';
+		$btnTextColor   = isset( $attributes['btnTextColor'] ) ? $this->sanitize_css_color( $attributes['btnTextColor'] ) : '';
+		$btnBrdWidth    = isset( $attributes['btnBrdWidth'] ) ? $this->sanitize_css_length( $attributes['btnBrdWidth'] ) : '';
+		$btnBrdColor    = isset( $attributes['btnBrdColor'] ) ? $this->sanitize_css_color( $attributes['btnBrdColor'] ) : '';
+		$btnBgColor     = isset( $attributes['btnBgColor'] ) ? $this->sanitize_css_color( $attributes['btnBgColor'] ) : '';
 
 		$form_ID = 'wpzf-' . intval( $attributes['formId'] );
+		$form_notice_id = $form_ID . '-notice';
 		$form_success_message = get_post_meta( intval( $attributes['formId'] ), '_form_success_message', true );
 		$form_failure_message = get_post_meta( intval( $attributes['formId'] ), '_form_failure_message', true );
 
@@ -1639,6 +2001,33 @@ class WPZOOM_Forms {
 		if ( empty( $form_failure_message ) ) {
 			$form_failure_message = __( 'Submission failed!', 'wpzoom-forms' );
 		}
+
+		// Enqueue core block library styles for inner blocks (columns, group, spacer, etc.)
+		wp_enqueue_style( 'wp-block-library' );
+
+		// Process form content through do_blocks() to render inner blocks and enqueue their styles
+		$form_content = get_post_field( 'post_content', intval( $attributes['formId'] ), 'raw' );
+		$form_content = do_blocks( $form_content );
+		$form_content = preg_replace(
+			array( '/<!--(.*)-->/Uis', '/<(input|textarea|select)(.*)name="([^"]+)"/Uis' ),
+			array( '', '<$1$2name="wpzf_$3"' ),
+			$form_content
+		);
+
+		// If this (legacy) form actually contains a date field, make sure the
+		// datepicker assets load. We enqueue here — at render time — rather than
+		// relying solely on the page-scan in block_frontend_assets(), which only
+		// inspects a single form-block per page and misses multi-form pages,
+		// shortcode and Elementor embeds. The scripts are registered in_footer so
+		// this late enqueue still prints correctly.
+		if ( false !== strpos( $form_content, 'data-datepicker' ) ) {
+			wp_enqueue_style( 'wpzoom-forms-css-frontend-flatpickr' );
+			wp_enqueue_script( 'wpzoom-forms-js-frontend-flatpickr' );
+			wp_enqueue_script( 'wpzoom-forms-js-frontend-datepicker' );
+		}
+
+		$submitted_form_id = isset( $_GET['wpzf_submitted_form'] ) ? intval( $_GET['wpzf_submitted_form'] ) : -1;
+		$show_notice = isset( $_GET['success'] ) && ( -1 === $submitted_form_id || $submitted_form_id === intval( $attributes['formId'] ) );
 
 		$content = sprintf(
 			'<!-- ZOOM Forms Start -->
@@ -1653,17 +2042,13 @@ class WPZOOM_Forms {
 			admin_url( 'admin-post.php' ),
 			intval( $attributes['formId'] ),
 			wp_nonce_field( 'wpzf_submit', '_wpnonce', true, false ),
-			( isset( $_GET['success'] )
-				? '<div class="notice ' . ( '1' == $_GET['success'] ? 'success' : 'error' ) . '"><p>' .
+			( $show_notice
+				? '<div id="' . esc_attr( $form_notice_id ) . '" class="notice ' . ( '1' == $_GET['success'] ? 'success' : 'error' ) . '" tabindex="-1"><p>' .
 				  ( '1' == $_GET['success'] ? wp_kses_post($form_success_message) : wp_kses_post($form_failure_message) ) .
 				  '</p></div>'
 				: ''
 			),
-			preg_replace(
-				array( '/<!--(.*)-->/Uis', '/<(input|textarea|select)(.*)name="([^"]+)"/Uis' ),
-				array( '', '<$1$2name="wpzf_$3"' ),
-				get_post_field( 'post_content', intval( $attributes['formId'] ), 'display' )
-			),
+			$form_content,
 			( 'none' !== $align ? ' align' . $align : '' )
 		);
 
@@ -1671,55 +2056,55 @@ class WPZOOM_Forms {
 		preg_match( '/<input(?:.*)name="([^"]+)"(?:.*)data-subject="true"/is', $content, $match2 );
 
 		if ( ! empty( $match1 ) && is_array( $match1 ) && isset( $match1[1] ) ) {
-			$content = preg_replace( '/<\/form>/is', '<input type="hidden" name="wpzf_replyto" value="' . $match1[1] . '" /></form>', $content );
+			$content = preg_replace( '/<\/form>/is', '<input type="hidden" name="wpzf_replyto" value="' . esc_attr( $match1[1] ) . '" /></form>', $content );
 		}
 
 		if ( ! empty( $match2 ) && is_array( $match2 ) && isset( $match2[1] ) ) {
-			$content = preg_replace( '/<\/form>/is', '<input type="hidden" name="wpzf_subject" value="' . $match2[1] . '" /></form>', $content );
+			$content = preg_replace( '/<\/form>/is', '<input type="hidden" name="wpzf_subject" value="' . esc_attr( $match2[1] ) . '" /></form>', $content );
 		}
 
-		$captchaMethod            = WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_service' );
-		$recaptchaType            = WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_type' ) ?? 'v2';
-		$recaptcha_v2_site_key    = esc_attr( sanitize_text_field( WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_site_key' ) ) );
-		$recaptcha_v3_site_key    = esc_attr( sanitize_text_field( WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_site_key_v3' ) ) );
+		$captcha_config           = $this->get_spam_protection_config();
+		$captcha_method           = $captcha_config['active_service'];
+		$recaptcha_type           = $captcha_config['type'];
 		$recaptcha_badge_location = esc_attr( sanitize_text_field( WPZOOM_Forms_Settings::get( 'wpzf_global_recaptcha_badge_location' ) ) );
-		$turnstile_site_key       = esc_attr( sanitize_text_field( WPZOOM_Forms_Settings::get( 'wpzf_global_turnstile_site_key' ) ) );
+		$turnstile_site_key       = esc_attr( $captcha_config['turnstile_site_key'] );
 		$turnstile_widget_theme   = esc_attr( sanitize_text_field( WPZOOM_Forms_Settings::get( 'wpzf_global_turnstile_widget_theme' ) ) ); 
 
-		if( 'recaptcha' == $captchaMethod ) {
-			$recaptcha_site_key = ( 'v3' == $recaptchaType && !empty($recaptcha_v3_site_key) ) ? $recaptcha_v3_site_key : $recaptcha_v2_site_key;
+		if ( 'recaptcha' === $captcha_method ) {
+			$recaptcha_site_key = ( 'v3' === $recaptcha_type ) ? $captcha_config['recaptcha_v3_site_key'] : $captcha_config['recaptcha_v2_site_key'];
 			$data_badge_location = '';
-			if( ! empty( $recaptcha_badge_location ) ) {
+			if ( ! empty( $recaptcha_badge_location ) ) {
 				$data_badge_location = 'data-badge="' . $recaptcha_badge_location . '"';
 			}
 
 			$content = preg_replace( '/<input([^>]*)type="submit"([^>]*)class="([^"]+)"/i', '<input $1 type="submit" data-sitekey="' . $recaptcha_site_key . '" data-callback="wpzf_submit" data-action="submit" ' . $data_badge_location . ' $2 class="$3 g-recaptcha"', $content );
-		} elseif ( 'turnstile' == $captchaMethod ) {
+		} elseif ( 'turnstile' === $captcha_method ) {
 			$turnstile_widget = '<div class="cf-turnstile" data-theme="' . $turnstile_widget_theme . '" data-sitekey="' . $turnstile_site_key . '"></div>';
-			$content = preg_replace( '/<input([^>]*)type="submit"([^>]*)class="([^"]+)".*>/i', '<input $1 type="submit" data-callback="wpzf_submit" data-action="submit" $2 class="$3 cf-captcha">' . $turnstile_widget, $content );
+			$content = preg_replace( '/<input([^>]*)type="submit"([^>]*)class="([^"]+)"([^>]*)>/i', '<input $1 type="submit" data-callback="wpzf_submit" data-action="submit" $2 class="$3 cf-captcha" $4>' . $turnstile_widget, $content );
 		}
 
 		$style = $styleOutput = '';
 
 		// Add custom styles to the form
+		$field_sel = '#' . $form_ID . ' input:not([type="submit"]), #' . $form_ID . ' textarea, #' . $form_ID . ' select';
 		if( ! empty( $fieldBgColor ) ) {
-			$styleOutput .= sprintf( '#' . $form_ID . ' input:not([type="submit"]), #' . $form_ID . ' textarea { background-color: %s; }', $fieldBgColor );
+			$styleOutput .= sprintf( $field_sel . ' { background-color: %s; }', $fieldBgColor );
 		}
 		if( ! empty( $fieldBrdStyle ) && 'default' !== $fieldBrdStyle ) {
-			$styleOutput .= sprintf( '#' . $form_ID . ' input:not([type="submit"]), #' . $form_ID . ' textarea { border-style: %s; }', $fieldBrdStyle );
+			$styleOutput .= sprintf( $field_sel . ' { border-style: %s; }', $fieldBrdStyle );
 			if( ! empty( $fieldBrdWidth ) ) {
-				$styleOutput .= sprintf( '#' . $form_ID . ' input:not([type="submit"]), #' . $form_ID . ' textarea { border-width: %s; }', $fieldBrdWidth );
+				$styleOutput .= sprintf( $field_sel . ' { border-width: %s; }', $fieldBrdWidth );
 			}
 			if( ! empty( $fieldBrdRadius ) ) {
-				$styleOutput .= sprintf( '#' . $form_ID . ' input:not([type="submit"]), #' . $form_ID . ' textarea { border-radius: %s; }', $fieldBrdRadius );
+				$styleOutput .= sprintf( $field_sel . ' { border-radius: %s; }', $fieldBrdRadius );
 			}
 		}
 
 		if( ! empty( $fieldBrdColor ) ) {
-			$styleOutput .= sprintf( '#' . $form_ID . ' input:not([type="submit"]), #' . $form_ID . ' textarea { border-color: %s; }', $fieldBrdColor );
+			$styleOutput .= sprintf( $field_sel . ' { border-color: %s; }', $fieldBrdColor );
 		}
 		if( ! empty( $fieldTextColor ) ) {
-			$styleOutput .= sprintf( '#' . $form_ID . ' input:not([type="submit"]), #' . $form_ID . ' textarea { color: %s; }', $fieldTextColor );
+			$styleOutput .= sprintf( $field_sel . ' { color: %s; }', $fieldTextColor );
 		}
 		
 		//Label styles
@@ -1727,24 +2112,25 @@ class WPZOOM_Forms {
 			$styleOutput .= sprintf( '#' . $form_ID . ' label { color: %s; }', $labelTextColor );
 		}
 		
-		//Button styles
+		//Button styles — target both old <input type="submit"> and new builder's <button class="wpzf-submit__btn">
+		$btn_sel = '#' . $form_ID . ' input[type="submit"], #' . $form_ID . ' button.wpzf-submit__btn';
 		if( ! empty( $btnBrdStyle ) && 'default' !== $btnBrdStyle ) {
-			$styleOutput .= sprintf( '#' . $form_ID . ' input[type="submit"] { border-style: %s; }', $btnBrdStyle );
+			$styleOutput .= sprintf( $btn_sel . ' { border-style: %s; }', $btnBrdStyle );
 			if( ! empty( $btnBrdWidth ) ) {
-				$styleOutput .= sprintf( '#' . $form_ID . ' input[type="submit"] { border-width: %s; }', $btnBrdWidth );
+				$styleOutput .= sprintf( $btn_sel . ' { border-width: %s; }', $btnBrdWidth );
 			}
 			if( ! empty( $btnBrdRadius ) ) {
-				$styleOutput .= sprintf( '#' . $form_ID . ' input[type="submit"] { border-radius: %s; }', $btnBrdRadius );
+				$styleOutput .= sprintf( $btn_sel . ' { border-radius: %s; }', $btnBrdRadius );
 			}
 		}
 		if( ! empty( $btnTextColor ) ) {
-			$styleOutput .= sprintf( '#' . $form_ID . ' input[type="submit"] { color: %s; }', $btnTextColor );
+			$styleOutput .= sprintf( $btn_sel . ' { color: %s; }', $btnTextColor );
 		}
 		if( ! empty( $btnBrdColor ) ) {
-			$styleOutput .= sprintf( '#' . $form_ID . ' input[type="submit"] { border-color: %s; }', $btnBrdColor );
+			$styleOutput .= sprintf( $btn_sel . ' { border-color: %s; }', $btnBrdColor );
 		}
 		if( ! empty( $btnBgColor ) ) {
-			$styleOutput .= sprintf( '#' . $form_ID . ' input[type="submit"] { background-color: %s; }', $btnBgColor );
+			$styleOutput .= sprintf( $btn_sel . ' { background-color: %s; }', $btnBgColor );
 		}
 
 		// Add styles for the notice
@@ -1752,14 +2138,85 @@ class WPZOOM_Forms {
 		$styleOutput .= sprintf( '#%s + .notice.success { background-color: #e7f7ed; color: #227045; border-left: 4px solid #46b450; }', $form_ID );
 		$styleOutput .= sprintf( '#%s + .notice.error { background-color: #fde8e8; color: #8a1f11; border-left: 4px solid #cc0000; }', $form_ID );
 		$styleOutput .= sprintf( '#%s + .notice p { margin: 0; }', $form_ID );
+		$styleOutput .= sprintf( '#%s { scroll-margin-top: 24px; }', $form_notice_id );
 
 		$style = sprintf( '<style>%s</style>',
 			$styleOutput
 		);
 
-		$content = $style . $content;
+		$content = $content . $style;
 
 		return $content;
+	}
+
+	/**
+	 * Sanitize a CSS color value coming from a block attribute.
+	 *
+	 * Block attributes can be set by any user able to edit the form/post
+	 * (including low-privilege roles such as Contributor), so these values are
+	 * untrusted. Because the value is printed inside an inline <style> element,
+	 * we must strip any character that could be used to terminate the property,
+	 * rule or the <style> tag itself (e.g. `;`, `{`, `}`, `<`, `>`, quotes).
+	 *
+	 * We allow only the characters that make up legitimate CSS color values:
+	 * hex (`#fff`), functional notation (`rgb()`, `rgba()`, `hsl()`, `hsla()`,
+	 * `var()`) and named colors. Anything else is removed.
+	 *
+	 * @access private
+	 * @param  mixed  $value The raw attribute value.
+	 * @return string        A safe CSS color value (may be empty).
+	 * @since  2.0.7
+	 */
+	private function sanitize_css_color( $value ) {
+		if ( ! is_scalar( $value ) ) {
+			return '';
+		}
+
+		$value = (string) $value;
+
+		// Keep only characters valid within CSS color values.
+		$value = preg_replace( '/[^a-zA-Z0-9#(),.%\s_-]/', '', $value );
+
+		return trim( $value );
+	}
+
+	/**
+	 * Sanitize a CSS border-style keyword coming from a block attribute.
+	 *
+	 * Only the standard CSS border-style keywords are permitted; any other
+	 * value is discarded to prevent injection into the inline <style> block.
+	 *
+	 * @access private
+	 * @param  mixed  $value The raw attribute value.
+	 * @return string        A valid border-style keyword, or empty string.
+	 * @since  2.0.7
+	 */
+	private function sanitize_css_border_style( $value ) {
+		if ( ! is_scalar( $value ) ) {
+			return '';
+		}
+
+		$allowed = array( 'none', 'hidden', 'dotted', 'dashed', 'solid', 'double', 'groove', 'ridge', 'inset', 'outset' );
+		$value   = strtolower( trim( (string) $value ) );
+
+		return in_array( $value, $allowed, true ) ? $value : '';
+	}
+
+	/**
+	 * Sanitize a CSS length coming from a numeric block attribute.
+	 *
+	 * The value is cast to a number and returned with a `px` unit, matching the
+	 * behaviour expected by the inline <style> block. This guarantees the output
+	 * contains only digits, an optional decimal point/sign and the `px` unit,
+	 * so it can never break out of the CSS context.
+	 *
+	 * @access private
+	 * @param  mixed  $value The raw attribute value.
+	 * @return string        A safe CSS length (e.g. `2px`).
+	 * @since  2.0.7
+	 */
+	private function sanitize_css_length( $value ) {
+		return floatval( $value ) . 'px';
 	}
 
 	/**
@@ -1785,6 +2242,179 @@ class WPZOOM_Forms {
 	}
 
 	/**
+	 * Render the Import & Export upsell page.
+	 *
+	 * @access public
+	 * @return void
+	 * @since  1.3.4
+	 */
+	public function render_import_export_upsell_page() {
+		if ( ! current_user_can( 'edit_posts' ) ) {
+			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'wpzoom-forms' ) );
+		}
+
+		$pro_url = 'https://www.wpzoom.com/plugins/wpzoom-forms/?utm_source=wpadmin&utm_medium=wpzoom-forms-free&utm_campaign=import-export-upsell';
+		?>
+		<div class="wrap wpzoom-forms-import-export-upsell-page" style="position: relative;">
+			<h1><?php esc_html_e( 'Import & Export Forms', 'wpzoom-forms' ); ?></h1>
+			<div class="wpzoom-forms-import-export-upsell-container">
+			<!-- Blurred placeholder content -->
+			<div class="wpzoom-forms-import-export-blurred-content" style="filter: blur(4px); pointer-events: none; opacity: 0.3; margin-bottom: 40px;">
+				<div style="background: #fff; border: 1px solid #c3c4c7; padding: 20px; margin: 20px 0; border-radius: 4px;">
+					<div style="display: flex; gap: 20px; margin-bottom: 30px;">
+						<div style="flex: 1;">
+							<label style="display: block; margin-bottom: 8px; font-weight: 600; color: #1d2327;"><?php esc_html_e( 'Export Forms', 'wpzoom-forms' ); ?></label>
+							<select style="width: 100%; padding: 8px; border: 1px solid #c3c4c7; border-radius: 4px;">
+								<option><?php esc_html_e( 'Select forms to export...', 'wpzoom-forms' ); ?></option>
+								<option><?php esc_html_e( 'Contact Form', 'wpzoom-forms' ); ?></option>
+								<option><?php esc_html_e( 'Newsletter Form', 'wpzoom-forms' ); ?></option>
+							</select>
+						</div>
+						<div style="flex: 1;">
+							<label style="display: block; margin-bottom: 8px; font-weight: 600; color: #1d2327;"><?php esc_html_e( 'Export Format', 'wpzoom-forms' ); ?></label>
+							<select style="width: 100%; padding: 8px; border: 1px solid #c3c4c7; border-radius: 4px;">
+								<option>JSON</option>
+								<option>CSV</option>
+							</select>
+						</div>
+					</div>
+					<div style="display: flex; gap: 20px; margin-bottom: 30px;">
+						<div style="flex: 1;">
+							<label style="display: block; margin-bottom: 8px; font-weight: 600; color: #1d2327;"><?php esc_html_e( 'Import Forms', 'wpzoom-forms' ); ?></label>
+							<input type="file" style="width: 100%; padding: 8px; border: 1px solid #c3c4c7; border-radius: 4px;" />
+						</div>
+						<div style="flex: 1;">
+							<label style="display: block; margin-bottom: 8px; font-weight: 600; color: #1d2327;"><?php esc_html_e( 'Export Submissions', 'wpzoom-forms' ); ?></label>
+							<select style="width: 100%; padding: 8px; border: 1px solid #c3c4c7; border-radius: 4px;">
+								<option><?php esc_html_e( 'Select form...', 'wpzoom-forms' ); ?></option>
+							</select>
+						</div>
+					</div>
+					<div style="display: flex; gap: 10px;">
+						<button style="padding: 10px 20px; background: var(--wp-admin-theme-color, #2271b1); color: #fff; border: none; border-radius: 4px; cursor: pointer;"><?php esc_html_e( 'Export', 'wpzoom-forms' ); ?></button>
+						<button style="padding: 10px 20px; background: var(--wp-admin-theme-color, #2271b1); color: #fff; border: none; border-radius: 4px; cursor: pointer;"><?php esc_html_e( 'Import', 'wpzoom-forms' ); ?></button>
+						<button style="padding: 10px 20px; background: var(--wp-admin-theme-color, #2271b1); color: #fff; border: none; border-radius: 4px; cursor: pointer;"><?php esc_html_e( 'Export CSV', 'wpzoom-forms' ); ?></button>
+					</div>
+				</div>
+			</div>
+
+			<!-- Overlay with Popover Modal -->
+			<div class="import-export-upsell-overlay">
+				<div class="wpzoom-forms-import-export-popover" style="background: #fff; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); padding: 40px; max-width: 500px; width: 90%;">
+				<!-- Icon -->
+				<div style="text-align: center; margin-bottom: 20px;">
+					<div style="width: 60px; height: 60px; margin: 0 auto; background-color: #3496FF; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(52, 150, 255, 0.3);">
+						<svg width="40" height="40" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+							<path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" fill="#fff"/>
+						</svg>
+					</div>
+				</div>
+
+				<!-- Title -->
+				<h2 style="text-align: center; margin: 0 0 15px 0; font-size: 24px; font-weight: 600; color: #1d2327;">
+					<?php esc_html_e( 'Unlock Import & Export', 'wpzoom-forms' ); ?>
+				</h2>
+
+				<!-- Description -->
+				<p style="text-align: center; margin: 0 0 25px 0; color: #50575e; font-size: 14px; line-height: 1.6;">
+					<?php esc_html_e( 'Transfer your forms between sites, back up your work, and export submissions for analysis. Manage your forms with powerful import and export tools.', 'wpzoom-forms' ); ?>
+				</p>
+
+				<!-- Features List -->
+				<ul style="list-style: none; padding: 0; margin: 0 0 30px 0;">
+					<li style="display: flex; align-items: flex-start; margin-bottom: 12px; color: #1d2327; font-size: 14px;">
+						<span style="display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; background: #3496FF; border-radius: 50%; margin-right: 12px; flex-shrink: 0; margin-top: 2px;">
+							<svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+								<path d="M10 3L4.5 8.5L2 6" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+							</svg>
+						</span>
+						<span><?php esc_html_e( 'Export forms to JSON files for backup or migration', 'wpzoom-forms' ); ?></span>
+					</li>
+					<li style="display: flex; align-items: flex-start; margin-bottom: 12px; color: #1d2327; font-size: 14px;">
+						<span style="display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; background: #3496FF; border-radius: 50%; margin-right: 12px; flex-shrink: 0; margin-top: 2px;">
+							<svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+								<path d="M10 3L4.5 8.5L2 6" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+							</svg>
+						</span>
+						<span><?php esc_html_e( 'Import forms from JSON files to quickly set up new sites', 'wpzoom-forms' ); ?></span>
+					</li>
+					<li style="display: flex; align-items: flex-start; margin-bottom: 12px; color: #1d2327; font-size: 14px;">
+						<span style="display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; background: #3496FF; border-radius: 50%; margin-right: 12px; flex-shrink: 0; margin-top: 2px;">
+							<svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+								<path d="M10 3L4.5 8.5L2 6" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+							</svg>
+						</span>
+						<span><?php esc_html_e( 'Export form submissions to CSV for data analysis', 'wpzoom-forms' ); ?></span>
+					</li>
+					<li style="display: flex; align-items: flex-start; margin-bottom: 12px; color: #1d2327; font-size: 14px;">
+						<span style="display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; background: #3496FF; border-radius: 50%; margin-right: 12px; flex-shrink: 0; margin-top: 2px;">
+							<svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+								<path d="M10 3L4.5 8.5L2 6" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+							</svg>
+						</span>
+						<span><?php esc_html_e( 'Transfer forms between multiple WordPress sites', 'wpzoom-forms' ); ?></span>
+					</li>
+					<li style="display: flex; align-items: flex-start; margin-bottom: 12px; color: #1d2327; font-size: 14px;">
+						<span style="display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; background: #3496FF; border-radius: 50%; margin-right: 12px; flex-shrink: 0; margin-top: 2px;">
+							<svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+								<path d="M10 3L4.5 8.5L2 6" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+							</svg>
+						</span>
+						<span><?php esc_html_e( 'Backup your forms before making major changes', 'wpzoom-forms' ); ?></span>
+					</li>
+				</ul>
+
+				<!-- CTA Button -->
+				<div style="text-align: center; margin-bottom: 15px;">
+					<a href="<?php echo esc_url( $pro_url ); ?>" class="button button-primary button-large" style="background-color: #3496FF; border: none; border-radius: 6px; padding: 16px 20px; line-height: 1; font-size: 16px; font-weight: 600; color: #fff; text-decoration: none; display: inline-block; box-shadow: 0 4px 12px rgba(52, 150, 255, 0.3); transition: transform 0.2s, box-shadow 0.2s;" target="_blank" onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 16px rgba(52, 150, 255, 0.4)';" onmouseout="this.style.transform='translateY(0)'; this.style.boxShadow='0 4px 12px rgba(52, 150, 255, 0.3)';">
+						<?php esc_html_e( 'Upgrade to PRO', 'wpzoom-forms' ); ?>
+					</a>
+				</div>
+
+				<!-- Plugin Attribution -->
+				<p style="text-align: center; margin: 0; color: #8c8f94; font-size: 12px;">
+					<?php esc_html_e( 'Part of the WPZOOM Forms PRO plugin', 'wpzoom-forms' ); ?>
+				</p>
+				</div>
+			</div>
+			</di>
+		</div>
+
+		<style>
+		.wpzoom-forms-import-export-upsell-container {
+			position: relative;
+			min-height: 680px;
+		}
+		.wpzoom-forms-import-export-blurred-content {
+			z-index: 1;
+		}
+		.import-export-upsell-overlay {
+			position: absolute;
+			top: 60px;
+			left: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			align-items: flex-start;
+			justify-content: center;
+			padding-top: 80px;
+			z-index: 100;
+			background: hsla(0, 0%, 100%, .1);
+		}
+		.wpzoom-forms-import-export-popover {
+			z-index: 10000;
+		}
+		@media screen and (max-width: 782px) {
+			.wpzoom-forms-import-export-popover {
+				padding: 30px 20px;
+				max-width: 90%;
+			}
+		}
+		</style>
+		<?php
+	}
+
+	/**
 	 * Page header used on all admin pages.
 	 *
 	 * @access public
@@ -1795,7 +2425,7 @@ class WPZOOM_Forms {
 
 		$current_page = get_current_screen()->id;
 
-		if ( 'edit-wpzf-form' == $current_page || 'edit-wpzf-submission' == $current_page || 'wpzf-submission' == $current_page || 'wpzf-form_page_wpzf-settings' == $current_page || 'wpzf-form_page_wpzoom-forms-pro-license' == $current_page || 'wpzf-form_page_wpzf-upsell' == $current_page ) {
+		if ( 'edit-wpzf-form' == $current_page || 'edit-wpzf-submission' == $current_page || 'wpzf-submission' == $current_page || 'wpzf-form_page_wpzf-settings' == $current_page || 'wpzf-form_page_wpzoom-forms-pro-license' == $current_page || 'wpzf-form_page_wpzf-pro-page' == $current_page ) {
 			?>
 			<header class="wpzoom-new-admin-wrap wpzoom-new-admin_settings-header">
 				<h1 class="wpzoom-new-admin_settings-main-title wp-heading">
@@ -1840,12 +2470,22 @@ class WPZOOM_Forms {
 									'name' => esc_html__( 'Settings', 'wpzoom-forms' ),
 									'url'  => admin_url( 'edit.php?post_type=wpzf-form&page=wpzf-settings' ),
 								),
-								'wpzf-form_page_wpzf-upsell' => array(
+								'wpzf-form_page_wpzf-pro-page' => array(
 									'name' => esc_html__( 'Upgrade to PRO', 'wpzoom-forms' ),
-									'url'  => admin_url( 'edit.php?post_type=wpzf-form&page=wpzf-upsell' ),
+									'url'  => admin_url( 'edit.php?post_type=wpzf-form&page=wpzf-pro-page' ),
+								),
+								'wpzf-form_page_wpzf-import' => array(
+									'name' => esc_html__( 'Import & Export', 'wpzoom-forms' ),
+									'url'  => admin_url( 'edit.php?post_type=wpzf-form&page=wpzf-import' ),
 								),
 							)
 						);
+
+						// Submissions are limited to users who can edit others' posts.
+						$submission_type = get_post_type_object( 'wpzf-submission' );
+						if ( ! $submission_type || ! current_user_can( $submission_type->cap->edit_posts ) ) {
+							unset( $pages['edit-wpzf-submission'] );
+						}
 
 						foreach ( $pages as $id => $atts ) {
 							printf(
@@ -2166,7 +2806,7 @@ class WPZOOM_Forms {
 	public function admin_page_footer() {
 		$current_page = get_current_screen()->id;
 
-		if ( 'edit-wpzf-form' == $current_page || 'wpzf-form' == $current_page || 'edit-wpzf-submission' == $current_page || 'wpzf-submission' == $current_page || 'wpzf-form_page_wpzf-settings' == $current_page || 'wpzf-form_page_wpzoom-forms-pro-license' == $current_page || 'wpzf-form_page_wpzf-upsell' == $current_page ) {
+		if ( 'edit-wpzf-form' == $current_page || 'wpzf-form' == $current_page || 'edit-wpzf-submission' == $current_page || 'wpzf-submission' == $current_page || 'wpzf-form_page_wpzf-settings' == $current_page || 'wpzf-form_page_wpzoom-forms-pro-license' == $current_page || 'wpzf-form_page_wpzf-pro-page' == $current_page ) {
 			?>
 			<footer class="wpzoom-new-admin_settings-footer">
 				<div class="wpzoom-new-admin_settings-footer-wrap">
@@ -2216,7 +2856,7 @@ class WPZOOM_Forms {
 	public function admin_body_class_filter( $classes ) {
 		$current_page = get_current_screen()->id;
 
-		if ( 'edit-wpzf-form' == $current_page || 'wpzf-form' == $current_page || 'edit-wpzf-submission' == $current_page || 'wpzf-submission' == $current_page || 'wpzf-form_page_wpzf-settings' == $current_page || 'wpzf-form_page_wpzoom-forms-pro-license' == $current_page || 'wpzf-form_page_wpzf-upsell' == $current_page ) {
+		if ( 'edit-wpzf-form' == $current_page || 'wpzf-form' == $current_page || 'edit-wpzf-submission' == $current_page || 'wpzf-submission' == $current_page || 'wpzf-form_page_wpzf-settings' == $current_page || 'wpzf-form_page_wpzoom-forms-pro-license' == $current_page || 'wpzf-form_page_wpzf-pro-page' == $current_page || 'wpzf-form_page_wpzf-import' == $current_page ) {
 			$classes .= ' wpzoom-new-admin';
 		}
 
@@ -2239,7 +2879,8 @@ class WPZOOM_Forms {
 	 */
 	public function not_spam( $input ) {
 
-		if( is_callable( array( 'Akismet', 'get_api_key' ) ) && is_callable( array( 'Akismet', 'http_post' ) ) ) {
+		// Check if Akismet class exists and has required methods
+		if( class_exists( 'Akismet' ) && is_callable( array( 'Akismet', 'get_api_key' ) ) && is_callable( array( 'Akismet', 'http_post' ) ) ) {
 
 			$request    = array(
 				'comment_type'         => 'contact-form',
@@ -2258,7 +2899,7 @@ class WPZOOM_Forms {
 				'blog_charset'         => get_bloginfo( 'charset' ),
 				'user_role'            => Akismet::get_user_roles( get_current_user_id() ),
 				'is_test'              => false,
-			
+
 			);
 
 			$response = Akismet::http_post( build_query( $request ), 'comment-check' );
@@ -2314,15 +2955,18 @@ class WPZOOM_Forms {
 		$success = false;
 		$url     = isset( $_POST['_wp_http_referer'] ) ? sanitize_text_field( wp_unslash( $_POST['_wp_http_referer'] ) ) : home_url();
 		$form_id = -1;
+		$captcha_check_passed = true;
 
 		if ( isset( $_POST['_wpnonce'] ) && wp_verify_nonce( $_POST['_wpnonce'], 'wpzf_submit' ) ) {
 			$form_id = isset( $_POST['form_id'] ) ? intval( $_POST['form_id'] ) : -1;
 			$blocks  = parse_blocks( $form_id > -1 ? get_post_field( 'post_content', $form_id, 'raw' ) : '' );
 
-			//Check if recaptcha is enabled and the form passes it's check
-			if ( 'recaptcha' == WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_service' ) ) {
+			// Check if spam protection is fully configured and validate only then.
+			$captcha_config = $this->get_spam_protection_config();
+			if ( 'recaptcha' === $captcha_config['active_service'] ) {
+				$captcha_check_passed = false;
 				$captcha = false;
-				$recaptchaType = WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_type' );
+				$recaptchaType = $captcha_config['type'];
 
 				if ( isset( $_POST['g-recaptcha-response'] ) ) {
 					$captcha = trim( sanitize_text_field( $_POST['g-recaptcha-response'] ) );
@@ -2334,13 +2978,11 @@ class WPZOOM_Forms {
 				
 
 				if ( ! empty( $captcha ) ) {
-					$recaptcha_v2_secret_key = esc_attr( sanitize_text_field( WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_secret_key' ) ) );
-					$recaptcha_v3_secret_key = esc_attr( sanitize_text_field( WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_secret_key_v3' ) ) );
 					$secret = false;
-					if( 'v3' == $recaptchaType && ! empty( $recaptcha_v3_secret_key ) ) {
-						$secret = trim($recaptcha_v3_secret_key);
+					if ( 'v3' === $recaptchaType && ! empty( $captcha_config['recaptcha_v3_secret_key'] ) ) {
+						$secret = trim( $captcha_config['recaptcha_v3_secret_key'] );
 					} else {
-						$secret = trim($recaptcha_v2_secret_key);
+						$secret = trim( $captcha_config['recaptcha_v2_secret_key'] );
 					}
 
 					if ( ! empty( $secret ) ) {
@@ -2370,12 +3012,12 @@ class WPZOOM_Forms {
 						}
 					}
 				}
-			} elseif ('turnstile' == WPZOOM_Forms_Settings::get( 'wpzf_global_captcha_service' ) ) {
+			} elseif ( 'turnstile' === $captcha_config['active_service'] ) {
 				$captcha_check_passed = false;
 				
-				$captcha = $_POST['cf-turnstile-response'];
-				if(!empty($captcha)){
-					$secret = trim( sanitize_text_field( WPZOOM_Forms_Settings::get( 'wpzf_global_turnstile_secret_key' ) ) );
+				$captcha = isset( $_POST['cf-turnstile-response'] ) ? sanitize_text_field( wp_unslash( $_POST['cf-turnstile-response'] ) ) : '';
+				if ( ! empty( $captcha ) ) {
+					$secret = trim( $captcha_config['turnstile_secret_key'] );
 					$ip = $_SERVER['REMOTE_ADDR'];
 
 					$url_path = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
@@ -2395,14 +3037,12 @@ class WPZOOM_Forms {
 					$result = file_get_contents($url_path, false, $stream);
 					$result = json_decode($result, true);
 
-					if(intval($result['success']) !== 1){
+					if ( intval( $result['success'] ) !== 1 ) {
 						$captcha_check_passed = false;
 					} else {
 						$captcha_check_passed = true;
 					}
 				}
-			} else {
-				$captcha_check_passed = true;
 			}
 
 			if ( $captcha_check_passed && count( $blocks ) > 0 ) {
@@ -2628,9 +3268,18 @@ class WPZOOM_Forms {
 			}
 		}
 
+		$redirect_url = urldecode(
+			add_query_arg(
+				array(
+					'success'             => ( $success ? '1' : '0' ),
+					'wpzf_submitted_form' => $form_id,
+				),
+				$url
+			)
+		);
+
 		wp_safe_redirect(
-			urldecode( add_query_arg( 'success', ( $success ? '1' : '0' ), $url ) ) .
-			( $form_id > -1 ? '#wpzf-' . $form_id : '' )
+			$redirect_url . ( $form_id > -1 ? '#wpzf-' . $form_id . '-notice' : '' )
 		);
 
 		exit;
@@ -2694,6 +3343,66 @@ class WPZOOM_Forms {
 
 		return $output;
 	}
+
+	/**
+	 * Register the PRO upsell notice with WPZOOM Notice Center.
+	 *
+	 * @since  1.3.4
+	 * @param array $notices Existing notices from the filter.
+	 * @return array Notices with upsell notice added when applicable.
+	 */
+	public function register_upsell_notice( $notices ) {
+		if ( ! is_array( $notices ) ) {
+			$notices = array();
+		}
+
+		// Don't add if PRO version is active.
+		if ( defined( 'WPZOOM_FORMS_PRO_VERSION' ) ) {
+			return $notices;
+		}
+
+		$upsell_url = admin_url( 'edit.php?post_type=wpzf-form&page=wpzf-pro-page' );
+		$pro_url    = 'https://www.wpzoom.com/plugins/wpzoom-forms/?utm_source=wpadmin&utm_medium=wpzoom-forms-free&utm_campaign=upsell-notice';
+
+		$content = '<p>' . esc_html__( 'Unlock powerful features to build smarter, more flexible forms:', 'wpzoom-forms' ) . '</p>';
+		$content .= '<ul>';
+		$content .= '<li><strong>' . esc_html__( 'AI Form Generator', 'wpzoom-forms' ) . '</strong> &mdash; ' . esc_html__( 'Describe your form in simple words and let AI create it for you!', 'wpzoom-forms' ) . '</li>';
+		$content .= '<li><strong>' . esc_html__( '30+ Pre-built Templates', 'wpzoom-forms' ) . '</strong> &mdash; ' . esc_html__( 'Healthcare, education, real estate, restaurant, HR, and more categories.', 'wpzoom-forms' ) . '</li>';
+		$content .= '<li><strong>' . esc_html__( 'Conditional Logic', 'wpzoom-forms' ) . '</strong> &mdash; ' . esc_html__( 'Show or hide fields dynamically based on user selections.', 'wpzoom-forms' ) . '</li>';
+		$content .= '<li><strong>' . esc_html__( 'Mailchimp Integration', 'wpzoom-forms' ) . '</strong> &mdash; ' . esc_html__( 'Automatically add subscribers to your Mailchimp audiences.', 'wpzoom-forms' ) . '</li>';
+		$content .= '<li><strong>' . esc_html__( 'Import/Export Forms', 'wpzoom-forms' ) . '</strong> &mdash; ' . esc_html__( 'Easily transfer forms between sites or back up your work.', 'wpzoom-forms' ) . '</li>';
+		$content .= '<li><strong>' . esc_html__( 'Export Submissions to CSV', 'wpzoom-forms' ) . '</strong> &mdash; ' . esc_html__( 'Download form submissions as CSV files for reporting.', 'wpzoom-forms' ) . '</li>';
+		$content .= '</ul>';
+
+		$notices[] = array(
+			'id'               => 'wpzf_upsell_pro',
+			'priority'         => 10,
+			'heading'          => __( 'Upgrade to WPZOOM Forms PRO', 'wpzoom-forms' ),
+			'content'          => $content,
+			'icon'             => array(
+				'type'             => 'image',
+				'src'              => plugins_url( 'dist/assets/admin/images/icon-forms.svg', __FILE__ ),
+			),
+			'primary_button'   => array(
+				'label'   => __( 'Upgrade to PRO', 'wpzoom-forms' ),
+				'url'     => $pro_url,
+				'new_tab' => true,
+			),
+			'secondary_button' => array(
+				'label'   => __( 'Learn More', 'wpzoom-forms' ),
+				'url'     => $upsell_url,
+				'new_tab' => false,
+			),
+			'capability'  => 'manage_options',
+			'screens'     => array( 'dashboard', 'edit-wpzf-form', 'wpzf-form', 'edit-wpzf-submission', 'wpzf-submission' ),
+			'source'      => 'WPZOOM Forms',
+			'conditions'  => function () {
+				return ! get_option( 'wpzf_upsell_notice_dismissed' );
+			},
+		);
+
+		return $notices;
+	}
 }
 
 if( ! function_exists ( 'wpzoom_forms_load_files' ) ) {
@@ -2704,11 +3413,50 @@ if( ! function_exists ( 'wpzoom_forms_load_files' ) ) {
 		require_once 'classes/class-wpzoom-forms-settings-page.php';
 		require_once 'classes/class-wpzoom-forms-template-manager.php';
 		require_once 'classes/class-wpzoom-forms-settings-upsell.php';
-	
+
+		// Tip on the forms list: build forms by chatting with AI (WPZOOM AI Connect).
+		if ( is_admin() ) {
+			require_once 'classes/class-wpzoom-forms-ai-tip.php';
+		}
+
 	}
 	add_action( 'plugin_loaded', 'wpzoom_forms_load_files' );
 }
 
+if ( ! function_exists( 'wpzoom_forms_plugin_action_links' ) ) {
+	/**
+	 * Plugin action links.
+	 *
+	 * Adds action links to the plugin list table.
+	 *
+	 * Fired by `plugin_action_links` filter.
+	 *
+	 * @since 1.3.5
+	 *
+	 * @param array $links An array of plugin action links.
+	 *
+	 * @return array An array of plugin action links.
+	 */
+	function wpzoom_forms_plugin_action_links( $links ) {
+		$settings_link = sprintf(
+			'<a href="%1$s">%2$s</a>',
+			admin_url( 'edit.php?post_type=wpzf-form&page=' . WPZOOM_FORMS_SETTINGS_PAGE ),
+			esc_html__( 'Settings', 'wpzoom-forms' )
+		);
+
+		array_unshift( $links, $settings_link );
+
+		$links['go_pro'] = sprintf(
+			'<a href="%1$s" target="_blank" class="wpzoom-forms-gopro" style="color:var(--wp-admin-theme-color, #2271b1);font-weight:bold;">%2$s &rarr; <span class="wpzoom-premium-badge" style="background-color: var(--wp-admin-theme-color, #2271b1); color: #fff; margin-left: 5px; font-size: 11px; min-height: 16px; border-radius: 8px; display: inline-block; font-weight: 600; line-height: 1.6; padding: 0 8px;">%3$s</span></a>',
+			'https://www.wpzoom.com/plugins/wpzoom-forms/?utm_source=wpadmin&utm_medium=plugin&utm_campaign=wpzoom-forms-free&utm_content=plugins-page',
+			esc_html__( 'UPGRADE', 'wpzoom-forms' ),
+			esc_html__( 'PRO', 'wpzoom-forms' )
+		);
+
+		return $links;
+	}
+	add_filter( 'plugin_action_links_' . WPZOOM_FORMS_PLUGIN_BASE, 'wpzoom_forms_plugin_action_links' );
+}
 
 /**
  * Check if the Elementor Page Builder is enabled load the widget
@@ -2716,3 +3464,189 @@ if( ! function_exists ( 'wpzoom_forms_load_files' ) ) {
 if ( defined( 'ELEMENTOR_VERSION' ) && is_callable( 'Elementor\Plugin::instance' ) ) {
 	require_once 'elementor/wpzoom-forms-elementor.php';
 }
+
+/* -------------------------------------------------------------------------- */
+/* WPZOOM Forms v2 — schema-driven builder, REST API, renderer.               */
+/* Coexists with the legacy block system: schema is the source of truth, the  */
+/* legacy renderer remains a fallback during/after migration.                 */
+/* -------------------------------------------------------------------------- */
+require_once WPZOOM_FORMS_PATH . 'classes/class-wpzoom-forms-schema.php';
+require_once WPZOOM_FORMS_PATH . 'classes/class-wpzoom-forms-migration.php';
+require_once WPZOOM_FORMS_PATH . 'classes/class-wpzoom-forms-templates.php';
+require_once WPZOOM_FORMS_PATH . 'classes/class-wpzoom-forms-option-lists.php';
+require_once WPZOOM_FORMS_PATH . 'classes/class-wpzoom-forms-rest.php';
+require_once WPZOOM_FORMS_PATH . 'classes/class-wpzoom-forms-renderer.php';
+require_once WPZOOM_FORMS_PATH . 'classes/class-wpzoom-forms-submission-handler.php';
+require_once WPZOOM_FORMS_PATH . 'classes/class-wpzoom-forms-builder-page.php';
+require_once WPZOOM_FORMS_PATH . 'classes/class-wpzoom-forms-submission-view.php';
+
+/**
+ * Shared embed helper used by the shortcode and the Elementor widget.
+ *
+ * Routes to the v2 renderer for forms saved through the new builder
+ * (_wpzf_schema postmeta present) and to the legacy block renderer for
+ * old block-based forms that have no schema yet.
+ *
+ * @param int $id Form post ID.
+ * @return string Rendered HTML.
+ */
+function wpzoom_forms_render_embed( $id ) {
+	global $wpzoom_forms;
+	$id = (int) $id;
+	if ( $id < 1 ) {
+		return '';
+	}
+
+	if ( get_post_meta( $id, WPZOOM_Forms_Schema::META_KEY, true ) ) {
+		return WPZOOM_Forms_Renderer::render( $id );
+	}
+
+	// Legacy form — fall back to the block-based renderer.
+	if ( $wpzoom_forms ) {
+		wp_enqueue_script( 'wpzoom-forms-js-frontend-formblock' );
+		wp_enqueue_style( 'wpzoom-forms-css-frontend-formblock' );
+		return $wpzoom_forms->form_block_render( array( 'formId' => $id ) );
+	}
+
+	return '';
+}
+
+add_action( 'init', function() {
+	global $wpzoom_forms;
+
+	// Take over form submission from the legacy handler.
+	if ( $wpzoom_forms ) {
+		remove_action( 'admin_post_wpzf_submit',        array( $wpzoom_forms, 'action_form_post' ), 10 );
+		remove_action( 'admin_post_nopriv_wpzf_submit', array( $wpzoom_forms, 'action_form_post' ), 10 );
+		// The legacy class whitelist-resets $wp_meta_boxes to keep ONLY its own boxes —
+		// drop that hook so our submission-detail boxes survive.
+		remove_action( 'in_admin_header', array( $wpzoom_forms, 'remove_meta_boxes' ), 100 );
+		// The legacy meta-box registration adds boxes we replace with our own.
+		remove_action( 'add_meta_boxes_wpzf-submission', array( $wpzoom_forms, 'add_meta_boxes' ), 10 );
+	}
+
+	// Disable the legacy template-picker modal — our React builder owns templates now.
+	if ( class_exists( 'WPZOOM_Forms_Template_Manager' ) ) {
+		$legacy_tm = WPZOOM_Forms_Template_Manager::instance();
+		remove_action( 'admin_enqueue_scripts', array( $legacy_tm, 'scripts' ) );
+		remove_action( 'admin_footer',          array( $legacy_tm, 'modal_window' ) );
+		remove_filter( 'default_content',       array( $legacy_tm, 'default_form_content' ), 10 );
+	}
+
+	// Register meta so REST/admin can expose it.
+	register_post_meta( 'wpzf-form', WPZOOM_Forms_Schema::META_KEY, array(
+		'type'         => 'string',
+		'single'       => true,
+		'show_in_rest' => true,
+		'auth_callback' => function() { return current_user_can( 'edit_posts' ); },
+	) );
+
+	( new WPZOOM_Forms_REST() )->register();
+	( new WPZOOM_Forms_Submission_Handler() )->register();
+	( new WPZOOM_Forms_Builder_Page() )->register();
+	( new WPZOOM_Forms_Submission_View() )->register();
+}, 11 ); // After main class init (priority 9).
+
+/**
+ * Override the legacy shortcode to route through the shared embed helper,
+ * which selects v2 or legacy renderer based on whether _wpzf_schema exists.
+ */
+add_action( 'init', function() {
+	remove_shortcode( 'wpzf_form' );
+	add_shortcode( 'wpzf_form', function( $atts ) {
+		$atts = shortcode_atts( array( 'id' => 0 ), $atts, 'wpzf_form' );
+		return wpzoom_forms_render_embed( (int) $atts['id'] );
+	} );
+}, 12 );
+
+/**
+ * For the form-block (Gutenberg block that embeds a form by id), substitute
+ * the render callback to use the new renderer. The block remains registered
+ * so existing content keeps working. We hook `render_block` (rather than
+ * patching the block type at registration time) because the main class
+ * registers the block at init:9, before our filters get a chance to attach.
+ */
+add_filter( 'render_block', function( $block_content, $block ) {
+	if ( ! isset( $block['blockName'] ) || $block['blockName'] !== 'wpzoom-forms/form-block' ) return $block_content;
+	if ( is_admin() ) return $block_content;
+	$id = isset( $block['attrs']['formId'] ) ? (int) $block['attrs']['formId'] : 0;
+	if ( $id < 1 ) return $block_content;
+
+	// Only switch to the v2 renderer when the form has been saved through the new
+	// builder (_wpzf_schema exists). Otherwise return the original block output
+	// unchanged so old forms keep all their existing styling and behaviour.
+	if ( ! get_post_meta( $id, WPZOOM_Forms_Schema::META_KEY, true ) ) {
+		return $block_content;
+	}
+
+	// The render_callback (form_block_render) already built a <style> tag containing
+	// per-form color/border overrides from the block attributes (fieldBgColor, btnBgColor, …).
+	// Preserve it so those settings actually apply to the new renderer's output.
+	$block_styles = '';
+	if ( preg_match( '/(<style\b[^>]*>.*?<\/style>)/is', $block_content, $m ) ) {
+		$block_styles = $m[1];
+	}
+
+	// Preserve the block's alignment (wide/full) on the rendered wrapper. The
+	// render callback no longer produces this output, so the align class set in
+	// the editor must be re-applied here or the frontend ignores it.
+	$align        = isset( $block['attrs']['align'] ) ? $block['attrs']['align'] : '';
+	$root_classes = ( $align && 'none' !== $align ) ? 'align' . $align : '';
+
+	return $block_styles . WPZOOM_Forms_Renderer::render( $id, $root_classes );
+}, 9, 2 );
+
+
+/**
+ * Customize the "All Forms" admin list a bit:
+ * - rename "Add New" wording, replace target link with our builder.
+ */
+add_action( 'admin_head-edit.php', function() {
+	$screen = get_current_screen();
+	if ( ! $screen || $screen->post_type !== 'wpzf-form' ) return;
+	?>
+	<style>
+		.wp-heading-inline + .page-title-action { background: var(--wp-admin-theme-color, #2271b1); color: #fff; border-color: var(--wp-admin-theme-color, #2271b1); }
+		.wp-heading-inline + .page-title-action:hover { background: var(--wp-admin-theme-color-darker-10, #135e96); }
+	</style>
+	<script>
+		jQuery(function($){
+			var btn = $('.page-title-action').first();
+			if (btn.length) {
+				btn.attr('href', '<?php echo esc_js( admin_url( 'admin.php?page=wpzf-form-builder' ) ); ?>');
+				btn.text(<?php echo wp_json_encode( __( 'Add New Form', 'wpzoom-forms' ) ); ?>);
+			}
+		});
+	</script>
+	<?php
+} );
+
+/**
+ * Render the legacy "Upgrade to PRO" sidebar banner on the forms list page.
+ * The legacy template-manager modal used to ship this; we disabled that modal
+ * when replacing the form editor, so re-emit the banner here so the upsell
+ * isn't lost.
+ */
+add_action( 'admin_footer-edit.php', function() {
+	$screen = get_current_screen();
+	if ( ! $screen || $screen->post_type !== 'wpzf-form' ) return;
+	if ( ! class_exists( 'WPZOOM_Forms_Settings' ) ) return;
+
+	$settings_class = new WPZOOM_Forms_Settings();
+	$settings_class->upsell_banner(); // echoes the .wpzoom-forms-settings-upsell-container markup
+	?>
+	<script>
+		jQuery(function($){
+			var $banner = $('.wpzoom-forms-settings-upsell-container').last();
+			if ( ! $banner.length ) return;
+			// Drop the upsell into the right rail next to the posts table.
+			var $filter = $('#posts-filter');
+			if ( $filter.length ) {
+				$banner.css({ 'float':'right', 'margin-left':'20px', 'max-width':'340px' });
+				$filter.before( $banner );
+			}
+		});
+	</script>
+	<?php
+} );
+

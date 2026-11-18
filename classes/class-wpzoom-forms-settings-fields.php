@@ -194,7 +194,7 @@ class WPZOOM_Forms_Settings_Fields {
 					<?php if( isset( $args['wrap'] ) && $args['wrap'] === true ) : ?>
 						<div class="wpzoom-wrap-radio">
 					<?php endif; ?>
-					 <input type="radio" id="<?php echo esc_attr( $args['label_for'] ); ?>_<?php echo esc_attr( $value ); ?>" name="wpzf-settings[<?php echo esc_attr( $args['label_for'] ); ?>]" value="<?php echo esc_attr( $value ); ?>" <?php checked( $value, $selected ); ?>>
+					 <input type="radio" id="<?php echo esc_attr( $args['label_for'] ); ?>_<?php echo esc_attr( $value ); ?>" name="wpzf-settings[<?php echo esc_attr( $args['label_for'] ); ?>]" value="<?php echo esc_attr( $value ); ?>" data-label="<?php echo esc_attr( $text ); ?>" <?php checked( $value, $selected ); ?>>
 					 <label class="radio-field" for="<?php echo esc_attr( $args['label_for'] ); ?>_<?php echo esc_attr( $value ); ?>"><?php echo esc_html( $text ); ?></label>
 					<?php if( isset( $args['wrap'] ) && $args['wrap'] === true ) : ?>
 						</div>
@@ -218,6 +218,25 @@ class WPZOOM_Forms_Settings_Fields {
 	 */
 	public function note( $args ) {
 		echo '<p class="description">' . wp_kses_post( $args['description'] ) . '</p>';
+	}
+
+	/**
+	 * HTML for the Turnstile live preview / key validation field.
+	 *
+	 * The widget itself is rendered by JS using the site key currently
+	 * entered in the settings form, so users get instant feedback on
+	 * whether their keys work for the current domain.
+	 *
+	 * @param array $args
+	 * @return void
+	 */
+	public function turnstile_preview( $args ) {
+		?>
+		<fieldset class="wpzoom-forms-field-turnstile-preview">
+			<div id="wpzf-turnstile-preview-widget"></div>
+			<p id="wpzf-turnstile-preview-status" class="description" aria-live="polite"></p>
+		</fieldset>
+		<?php
 	}
 
 	/**

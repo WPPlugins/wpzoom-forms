@@ -11,12 +11,91 @@ import { default as WelcomeGuide } from './welcome';
 import { SortableContainer, SortableElement, SortableHandle } from 'react-sortable-hoc';
 import { arrayMoveImmutable } from 'array-move';
 import FormIcons from './icons';
+import './conditional-logic-placeholder';
+
+const findFirstBlockByName = (blocks, blockName) => {
+	for (const block of blocks) {
+		if (block.name === blockName) {
+			return block;
+		}
+
+		if (block.innerBlocks && block.innerBlocks.length > 0) {
+			const childMatch = findFirstBlockByName(block.innerBlocks, blockName);
+			if (childMatch) {
+				return childMatch;
+			}
+		}
+	}
+
+	return null;
+};
+
+const findPreferredFormInsertionTarget = (formBlock) => {
+	if (!formBlock || !formBlock.innerBlocks || formBlock.innerBlocks.length === 0) {
+		return formBlock;
+	}
+
+	const groupBlock = formBlock.innerBlocks.find(block => block.name === 'core/group');
+	if (!groupBlock || !groupBlock.innerBlocks || groupBlock.innerBlocks.length === 0) {
+		return formBlock;
+	}
+
+	const columnsBlock = groupBlock.innerBlocks.find(block => block.name === 'core/columns');
+	if (!columnsBlock || !columnsBlock.innerBlocks || columnsBlock.innerBlocks.length === 0) {
+		return formBlock;
+	}
+
+	const columnBlock = columnsBlock.innerBlocks.find(block => block.name === 'core/column');
+	return columnBlock || formBlock;
+};
+
+const getBlockNameByClientId = (selectors, clientId) => {
+	if (!clientId) {
+		return null;
+	}
+
+	if (typeof selectors.getBlockName === 'function') {
+		return selectors.getBlockName(clientId);
+	}
+
+	const block = selectors.getBlock(clientId);
+	return block ? block.name : null;
+};
+
+const isClientIdInsideForm = (selectors, clientId) => {
+	if (!clientId) {
+		return false;
+	}
+
+	const blockName = getBlockNameByClientId(selectors, clientId);
+	if (blockName === 'wpzoom-forms/form') {
+		return true;
+	}
+
+	const parents = typeof selectors.getBlockParents === 'function'
+		? selectors.getBlockParents(clientId) || []
+		: [];
+
+	return parents.some(parentId => getBlockNameByClientId(selectors, parentId) === 'wpzoom-forms/form');
+};
+
+const getFormInsertionContext = (selectors) => {
+	const allBlocks = selectors.getBlocks();
+	const formBlock = findFirstBlockByName(allBlocks, 'wpzoom-forms/form');
+
+	if (!formBlock) {
+		return null;
+	}
+
+	const preferredTarget = findPreferredFormInsertionTarget(formBlock);
+	return {
+		formBlock,
+		defaultRootClientId: preferredTarget.clientId,
+	};
+};
 
 const insertFormField = (blockName, defaultAttributes, isDisabled, isPro) => {
-	console.log('insertFormField called with:', blockName, defaultAttributes, isDisabled, isPro);
-	
 	if (isDisabled && ! isPro) {
-		console.log('Field is disabled, showing notice');
 		wp.data.dispatch('core/notices').createNotice(
 			'info',
 			__('This field can only be used once per form', 'wpzoom-forms'),
@@ -29,7 +108,6 @@ const insertFormField = (blockName, defaultAttributes, isDisabled, isPro) => {
 	}
 
 	if (isDisabled && isPro) {
-		console.log('Field is pro, showing notice');
 		wp.data.dispatch('core/notices').createNotice(
 			'info',
 			__('This field is available in the PRO version', 'wpzoom-forms'),
@@ -42,61 +120,51 @@ const insertFormField = (blockName, defaultAttributes, isDisabled, isPro) => {
 	}
 	
 	const { createBlock } = wp.blocks;
-	const { insertBlock, getBlocksByClientId } = wp.data.dispatch('core/block-editor');
-	const { getSelectedBlock, getBlockSelectionStart, getBlocks } = wp.data.select('core/block-editor');
-	
-	console.log('Creating block:', `wpzoom-forms/${blockName}`);
+	const { insertBlock } = wp.data.dispatch('core/block-editor');
+	const selectors = wp.data.select('core/block-editor');
 	const newBlock = createBlock(`wpzoom-forms/${blockName}`, defaultAttributes);
-	const selectedBlock = getSelectedBlock();
-	const focusedBlockClientId = getBlockSelectionStart();
-	
-	console.log('Selected block:', selectedBlock);
-	console.log('Focused block client ID:', focusedBlockClientId);
-	
-	// Get all blocks to find the form block
-	const allBlocks = getBlocks();
-	console.log('All blocks:', allBlocks);
-	
-	// Find the form block
-	const formBlock = allBlocks.find(block => block.name === 'wpzoom-forms/form');
-	console.log('Form block:', formBlock);
-	
-	if (selectedBlock) {
-		console.log('Inserting after selected block');
-		// Insert after the selected block
-		insertBlock(newBlock, undefined, selectedBlock.clientId, false);
-	} else if (focusedBlockClientId) {
-		console.log('Inserting after focused block');
-		// Insert after the focused block
-		insertBlock(newBlock, undefined, focusedBlockClientId, false);
-	} else if (formBlock) {
-		console.log('Inserting at the end of the form block');
-		// Find the innermost column block to insert into
-		let targetBlock = formBlock;
-		
-		// Navigate through the inner blocks to find the column block
-		if (formBlock.innerBlocks && formBlock.innerBlocks.length > 0) {
-			// Find the group block
-			const groupBlock = formBlock.innerBlocks.find(block => block.name === 'core/group');
-			if (groupBlock && groupBlock.innerBlocks && groupBlock.innerBlocks.length > 0) {
-				// Find the columns block
-				const columnsBlock = groupBlock.innerBlocks.find(block => block.name === 'core/columns');
-				if (columnsBlock && columnsBlock.innerBlocks && columnsBlock.innerBlocks.length > 0) {
-					// Find the column block
-					const columnBlock = columnsBlock.innerBlocks.find(block => block.name === 'core/column');
-					if (columnBlock) {
-						targetBlock = columnBlock;
-					}
-				}
+	const selectedBlock = selectors.getSelectedBlock();
+	const focusedBlockClientId = selectors.getBlockSelectionStart();
+	const insertionContext = getFormInsertionContext(selectors);
+
+	if (!insertionContext) {
+		wp.data.dispatch('core/notices').createNotice(
+			'warning',
+			__('Could not find a Contact Form block to insert this field.', 'wpzoom-forms'),
+			{
+				type: 'snackbar',
+				isDismissible: true,
+			}
+		);
+		return;
+	}
+
+	const selectedClientId = selectedBlock ? selectedBlock.clientId : focusedBlockClientId;
+	let rootClientId = insertionContext.defaultRootClientId;
+	let index;
+
+	if (selectedClientId && isClientIdInsideForm(selectors, selectedClientId)) {
+		const selectedBlockName = getBlockNameByClientId(selectors, selectedClientId);
+		if (selectedBlockName !== 'wpzoom-forms/form') {
+			const selectedRootClientId = selectors.getBlockRootClientId(selectedClientId);
+			const selectedIndex = selectors.getBlockIndex(selectedClientId, selectedRootClientId);
+			if (selectedRootClientId && typeof selectedIndex === 'number' && selectedIndex >= 0) {
+				rootClientId = selectedRootClientId;
+				index = selectedIndex + 1;
 			}
 		}
-		
-		console.log('Target block for insertion:', targetBlock);
-		insertBlock(newBlock, undefined, targetBlock.clientId, false);
-	} else {
-		console.log('No form block found, inserting at root');
-		insertBlock(newBlock);
+	} else if (selectedClientId) {
+		wp.data.dispatch('core/notices').createNotice(
+			'info',
+			__('Field added to your Contact Form. Select a form field first to insert right after it.', 'wpzoom-forms'),
+			{
+				type: 'snackbar',
+				isDismissible: true,
+			}
+		);
 	}
+
+	insertBlock(newBlock, index, rootClientId, false);
 };
 
 updateCategory('wpzoom-forms', {
@@ -157,45 +225,64 @@ registerPlugin('wpzoom-forms-document-settings', {
 		// Add styles to head
 		useEffect(() => {
 			// No need to add inline styles anymore as they will be in style.scss
-			
-					// Add drop handler to the editor
-		const handleDrop = (event) => {
-			// Remove any existing drop indicators
-			document.querySelectorAll('.wpzoom-forms-drop-indicator').forEach(el => el.remove());
 
-			// Check if we've already handled this drop
-			if (event.handled) {
-				return;
-			}
+			// Returns the editor document: iframe body for apiVersion 3, main doc otherwise
+			const getEditorDoc = () => {
+				const iframe = document.querySelector( 'iframe[name="editor-canvas"]' );
+				return ( iframe && iframe.contentDocument && iframe.contentDocument.readyState === 'complete' )
+					? iframe.contentDocument
+					: document;
+			};
 
-			try {
-				const data = event.dataTransfer.getData('text');
-				if (!data) return;
-				
-				const { type, attributes } = JSON.parse(data);
-				if (!type || !type.startsWith('wpzoom-forms/')) {
-					// This is not a WPZOOM form field drag, let WordPress handle it
+			// Add drop handler to the editor
+			const handleDrop = (event) => {
+				// Check if we've already handled this drop
+				if (event.handled) {
 					return;
 				}
 
-				// Only prevent default and stop propagation for WPZOOM form fields
-				event.preventDefault();
-				event.stopPropagation();
-				event.handled = true;
-					
+				try {
+					const data = event.dataTransfer.getData('text');
+					if (!data) return;
+
+					const { type, attributes } = JSON.parse(data);
+					if (!type || !type.startsWith('wpzoom-forms/')) {
+						// This is not a WPZOOM form field drag, let WordPress handle it
+						return;
+					}
+
+					// Only prevent default and stop propagation for WPZOOM form fields
+					event.preventDefault();
+					event.stopPropagation();
+					event.handled = true;
+
 					const { createBlock } = wp.blocks;
-					const { insertBlock, getBlockInsertionPoint } = wp.data.dispatch('core/block-editor');
-					const { getBlockRootClientId, getBlockIndex } = wp.data.select('core/block-editor');
+					const { insertBlock } = wp.data.dispatch('core/block-editor');
+					const selectors = wp.data.select('core/block-editor');
+					const { getBlockRootClientId, getBlockIndex } = selectors;
 					const newBlock = createBlock(type, attributes);
-					
+					const insertionContext = getFormInsertionContext(selectors);
+
+					if (!insertionContext) {
+						wp.data.dispatch('core/notices').createNotice(
+							'warning',
+							__('Could not find a Contact Form block to insert this field.', 'wpzoom-forms'),
+							{
+								type: 'snackbar',
+								isDismissible: true,
+							}
+						);
+						return;
+					}
+
 					// Get the closest block element from the drop point
 					const dropPoint = {
 						x: event.clientX,
 						y: event.clientY
 					};
-					
+
 					// Find all block elements and get the closest one
-					const blockElements = document.querySelectorAll('[data-block]');
+					const blockElements = getEditorDoc().querySelectorAll('[data-block]');
 					let closestBlock = null;
 					let closestDistance = Infinity;
 					let insertAfter = false;
@@ -206,133 +293,63 @@ registerPlugin('wpzoom-forms-document-settings', {
 							x: rect.left + rect.width / 2,
 							y: rect.top + rect.height / 2
 						};
-						
+
 						const distance = Math.sqrt(
-							Math.pow(dropPoint.x - blockCenter.x, 2) + 
+							Math.pow(dropPoint.x - blockCenter.x, 2) +
 							Math.pow(dropPoint.y - blockCenter.y, 2)
 						);
-						
+
 						if (distance < closestDistance) {
 							closestDistance = distance;
 							closestBlock = block;
 							insertAfter = dropPoint.y > blockCenter.y;
 						}
 					});
-					
+
 					if (closestBlock) {
 						const targetClientId = closestBlock.getAttribute('data-block');
 						const rootClientId = getBlockRootClientId(targetClientId);
 						const targetIndex = getBlockIndex(targetClientId);
-						
-						insertBlock(
-							newBlock,
-							insertAfter ? targetIndex + 1 : targetIndex,
-							rootClientId,
-							false
-						);
+						const targetInsideForm = isClientIdInsideForm(selectors, targetClientId);
+						const canInsertNearTarget = targetInsideForm && typeof targetIndex === 'number' && targetIndex >= 0;
+
+						if (canInsertNearTarget) {
+							insertBlock(
+								newBlock,
+								insertAfter ? targetIndex + 1 : targetIndex,
+								rootClientId,
+								false
+							);
+						} else {
+							insertBlock(newBlock, undefined, insertionContext.defaultRootClientId, false);
+							wp.data.dispatch('core/notices').createNotice(
+								'info',
+								__('Field added to your Contact Form. Drop over the form to place it more precisely.', 'wpzoom-forms'),
+								{
+									type: 'snackbar',
+									isDismissible: true,
+								}
+							);
+						}
 					} else {
-						// If no target found, insert at the end
-						insertBlock(newBlock);
+						insertBlock(newBlock, undefined, insertionContext.defaultRootClientId, false);
 					}
 				} catch (error) {
 					console.error('Error handling block drop:', error);
 				}
 			};
 
-					const handleDragOver = (event) => {
-			// Check if this is a WPZOOM form field drag first
-			try {
-				const data = event.dataTransfer.getData('text');
-				if (data) {
-					const { type } = JSON.parse(data);
-					if (!type || !type.startsWith('wpzoom-forms/')) {
-						// This is not a WPZOOM form field drag, let WordPress handle it
-						return;
-					}
-				}
-			} catch (error) {
-				// If we can't parse the data, let WordPress handle it
-				return;
-			}
-
-			// Only prevent default and stop propagation for WPZOOM form fields
-			event.preventDefault();
-			event.stopPropagation();
-
-			// Throttle the drag over handler
-			if (handleDragOver.timeout) {
-				return;
-			}
-				
-				handleDragOver.timeout = setTimeout(() => {
-					handleDragOver.timeout = null;
-					
-					// Get all block elements
-					const blockElements = document.querySelectorAll('[data-block]');
-					let closestBlock = null;
-					let closestDistance = Infinity;
-					let insertAfter = false;
-					
-					const dropPoint = {
-						x: event.clientX,
-						y: event.clientY
-					};
-					
-					blockElements.forEach(block => {
-						const rect = block.getBoundingClientRect();
-						const blockCenter = {
-							x: rect.left + rect.width / 2,
-							y: rect.top + rect.height / 2
-						};
-						
-						const distance = Math.sqrt(
-							Math.pow(dropPoint.x - blockCenter.x, 2) + 
-							Math.pow(dropPoint.y - blockCenter.y, 2)
-						);
-						
-						if (distance < closestDistance) {
-							closestDistance = distance;
-							closestBlock = block;
-							insertAfter = dropPoint.y > (rect.top + rect.height / 2);
-						}
-					});
-					
-					// Remove existing indicators
-					document.querySelectorAll('.wpzoom-forms-drop-indicator').forEach(el => el.remove());
-					
-					if (closestBlock) {
-						const rect = closestBlock.getBoundingClientRect();
-						const indicator = document.createElement('div');
-						indicator.className = 'wpzoom-forms-drop-indicator';
-						
-						Object.assign(indicator.style, {
-							position: 'absolute',
-							left: rect.left + 'px',
-							right: (window.innerWidth - rect.right) + 'px',
-							height: '2px',
-							background: '#007cba',
-							pointerEvents: 'none',
-							zIndex: '9999',
-							transition: 'transform 0.1s ease',
-							top: insertAfter ? rect.bottom + 'px' : rect.top + 'px'
-						});
-						
-						document.body.appendChild(indicator);
-					}
-				}, 50);
+			const handleDragOver = (event) => {
+				event.preventDefault();
+				event.stopPropagation();
 			};
 
-			const handleDragEnd = () => {
-				if (handleDragOver.timeout) {
-					clearTimeout(handleDragOver.timeout);
-					handleDragOver.timeout = null;
-				}
-				document.querySelectorAll('.wpzoom-forms-drop-indicator').forEach(el => el.remove());
-			};
+			const handleDragEnd = () => {};
 
-			// Add event listeners to the editor
-			const editor = document.querySelector('.block-editor-block-list__layout');
-			if (editor) {
+			const attachEditorListeners = () => {
+				const editorDoc = getEditorDoc();
+				const editor = editorDoc.querySelector('.block-editor-block-list__layout');
+				if (!editor) return false;
 				// Remove any existing event listeners first
 				editor.removeEventListener('drop', handleDrop);
 				editor.removeEventListener('dragover', handleDragOver);
@@ -340,7 +357,6 @@ registerPlugin('wpzoom-forms-document-settings', {
 				editor.removeEventListener('dragend', handleDragEnd);
 				editor.removeEventListener('mouseup', handleDragEnd);
 				window.removeEventListener('blur', handleDragEnd);
-				
 				// Add new event listeners
 				editor.addEventListener('drop', handleDrop);
 				editor.addEventListener('dragover', handleDragOver);
@@ -348,40 +364,17 @@ registerPlugin('wpzoom-forms-document-settings', {
 				editor.addEventListener('dragend', handleDragEnd);
 				editor.addEventListener('mouseup', handleDragEnd);
 				window.addEventListener('blur', handleDragEnd);
+				return true;
+			};
+			if (!attachEditorListeners()) {
+				const retryTimer = setTimeout(attachEditorListeners, 800);
+				return () => clearTimeout(retryTimer);
 			}
-
-			// Add styles for drop indicator
-			const style = document.createElement('style');
-			style.textContent = `
-				.wpzoom-forms-drop-indicator {
-					position: absolute;
-					left: 0;
-					right: 0;
-					height: 2px;
-					background: #007cba;
-					pointer-events: none;
-					z-index: 9999;
-					transition: transform 0.1s ease;
-				}
-				.wpzoom-forms-drop-indicator::before {
-					content: '';
-					position: absolute;
-					left: 0;
-					top: -4px;
-					width: 8px;
-					height: 8px;
-					background: #007cba;
-					border-radius: 50%;
-				}
-			`;
-			document.head.appendChild(style);
 
 			// Cleanup
 			return () => {
-				if (handleDragOver.timeout) {
-					clearTimeout(handleDragOver.timeout);
-				}
-				const editor = document.querySelector('.block-editor-block-list__layout');
+				const editorDoc = getEditorDoc();
+				const editor = editorDoc.querySelector('.block-editor-block-list__layout');
 				if (editor) {
 					editor.removeEventListener('drop', handleDrop);
 					editor.removeEventListener('dragover', handleDragOver);
@@ -390,7 +383,6 @@ registerPlugin('wpzoom-forms-document-settings', {
 					editor.removeEventListener('mouseup', handleDragEnd);
 					window.removeEventListener('blur', handleDragEnd);
 				}
-				document.querySelectorAll('.wpzoom-forms-drop-indicator').forEach(el => el.remove());
 			};
 		}, []);
 
@@ -566,6 +558,16 @@ registerPlugin('wpzoom-forms-document-settings', {
 				title={__('Form Fields', 'wpzoom-forms')}
 			>
 				<div className="wpzoom-forms-block-patterns">
+					<p 
+						className="description"
+						style={{
+							marginTop: 'calc(8px)',
+							fontSize: '12px',
+							color: 'rgb(117, 117, 117)',
+						}}
+					>
+						{__('Click or drag a field to add it to your form.', 'wpzoom-forms')}
+					</p>
 					<div className="wpzoom-forms-block-patterns-list">
 						{[
 							{
@@ -696,6 +698,46 @@ registerPlugin('wpzoom-forms-document-settings', {
 									label: __('Upload', 'wpzoom-forms'),
 									required: false,
 								}
+							},
+							{
+								name: 'number-field',
+								title: __('Number', 'wpzoom-forms'),
+								icon: FormIcons.number,
+								isPro: true,
+								defaultAttributes: {
+									label: __('Number', 'wpzoom-forms'),
+									required: false
+								}
+							},
+							{
+								name: 'timepicker-field',
+								title: __('Time', 'wpzoom-forms'),
+								icon: FormIcons.time,
+								isPro: true,
+								defaultAttributes: {
+									label: __('Time', 'wpzoom-forms'),
+									required: false
+								}
+							},
+							{
+								name: 'gdpr-field',
+								title: __('GDPR', 'wpzoom-forms'),
+								icon: FormIcons.gdpr,
+								isPro: true,
+								defaultAttributes: {
+									consentText: __('I consent to having this website store my submitted information so they can respond to my inquiry.', 'wpzoom-forms'),
+									required: true
+								}
+							},
+							{
+								name: 'hidden-field',
+								title: __('Hidden', 'wpzoom-forms'),
+								icon: FormIcons.hidden,
+								isPro: true,
+								defaultAttributes: {
+									name: __('Hidden Field', 'wpzoom-forms'),
+									defaultValue: ''
+								}
 							}
 						].map((block) => {
 							const isDisabled = uniqueFieldsExist[block.name] || false || block.isPro;
@@ -716,7 +758,6 @@ registerPlugin('wpzoom-forms-document-settings', {
 										}));
 									}}
 									onClick={(event) => {
-										console.log('Quick form field clicked:', block.name);
 										event.preventDefault();
 										event.stopPropagation();
 										insertFormField(block.name, block.defaultAttributes, isDisabled, isPro);
@@ -735,16 +776,6 @@ registerPlugin('wpzoom-forms-document-settings', {
 							);
 						})}
 					</div>
-					<p 
-						className="description"
-						style={{
-							marginTop: 'calc(8px)',
-							fontSize: '12px',
-							color: 'rgb(117, 117, 117)',
-						}}
-					>
-						{__('Click or drag a field to add it to your form.', 'wpzoom-forms')}
-					</p>
 				</div>
 			</PluginDocumentSettingPanel>
 
@@ -831,8 +862,10 @@ const SortableList = SortableContainer(({ items, changeCallback, removeCallback 
 </div>);
 
 registerBlockType('wpzoom-forms/form', {
-	title: __('Contact Form', 'wpzoom-blocks'),
-	description: __('Add a simple contact form', 'wpzoom-blocks'),
+	$schema:      'https://schemas.wp.org/trunk/block.json',
+	apiVersion:   3,
+	title: __('Contact Form', 'wpzoom-forms'),
+	description: __('Add a simple contact form', 'wpzoom-forms'),
 	icon: (<svg width="40" height="40" viewBox="0 0 250 300" fill="none" xmlns="http://www.w3.org/2000/svg">
 		<path fill-rule="evenodd" clip-rule="evenodd" d="M250 0H50V50H0V300H250V0Z" fill="#083EA7" />
 		<path fill-rule="evenodd" clip-rule="evenodd" d="M100 50H200V100H100V50ZM100 150V100H50V250H100V200H150V150H100Z" fill="#1FDE91" />
@@ -877,41 +910,46 @@ registerBlockType('wpzoom-forms/form', {
 		// Add styles to head
 		useEffect(() => {
 			// No need to add inline styles anymore as they will be in style.scss
-			
+
+			// Returns the editor document: iframe body for apiVersion 3, main doc otherwise
+			const getEditorDoc = () => {
+				const iframe = document.querySelector( 'iframe[name="editor-canvas"]' );
+				return ( iframe && iframe.contentDocument && iframe.contentDocument.readyState === 'complete' )
+					? iframe.contentDocument
+					: document;
+			};
+
 			// Add drop handler to the editor
 			const handleDrop = (event) => {
 				event.preventDefault();
 				event.stopPropagation();
-				
-				// Remove any existing drop indicators
-				document.querySelectorAll('.wpzoom-forms-drop-indicator').forEach(el => el.remove());
-				
+
 				// Check if we've already handled this drop
 				if (event.handled) {
 					return;
 				}
 				event.handled = true;
-				
+
 				try {
 					const data = event.dataTransfer.getData('text');
 					if (!data) return;
-					
+
 					const { type, attributes } = JSON.parse(data);
 					if (!type || !type.startsWith('wpzoom-forms/')) return;
-					
+
 					const { createBlock } = wp.blocks;
 					const { insertBlock, getBlockInsertionPoint } = wp.data.dispatch('core/block-editor');
 					const { getBlockRootClientId, getBlockIndex } = wp.data.select('core/block-editor');
 					const newBlock = createBlock(type, attributes);
-					
+
 					// Get the closest block element from the drop point
 					const dropPoint = {
 						x: event.clientX,
 						y: event.clientY
 					};
-					
+
 					// Find all block elements and get the closest one
-					const blockElements = document.querySelectorAll('[data-block]');
+					const blockElements = getEditorDoc().querySelectorAll('[data-block]');
 					let closestBlock = null;
 					let closestDistance = Infinity;
 					let insertAfter = false;
@@ -922,24 +960,24 @@ registerBlockType('wpzoom-forms/form', {
 							x: rect.left + rect.width / 2,
 							y: rect.top + rect.height / 2
 						};
-						
+
 						const distance = Math.sqrt(
-							Math.pow(dropPoint.x - blockCenter.x, 2) + 
+							Math.pow(dropPoint.x - blockCenter.x, 2) +
 							Math.pow(dropPoint.y - blockCenter.y, 2)
 						);
-						
+
 						if (distance < closestDistance) {
 							closestDistance = distance;
 							closestBlock = block;
 							insertAfter = dropPoint.y > blockCenter.y;
 						}
 					});
-					
+
 					if (closestBlock) {
 						const targetClientId = closestBlock.getAttribute('data-block');
 						const rootClientId = getBlockRootClientId(targetClientId);
 						const targetIndex = getBlockIndex(targetClientId);
-						
+
 						insertBlock(
 							newBlock,
 							insertAfter ? targetIndex + 1 : targetIndex,
@@ -958,81 +996,14 @@ registerBlockType('wpzoom-forms/form', {
 			const handleDragOver = (event) => {
 				event.preventDefault();
 				event.stopPropagation();
-				
-				// Throttle the drag over handler
-				if (handleDragOver.timeout) {
-					return;
-				}
-				
-				handleDragOver.timeout = setTimeout(() => {
-					handleDragOver.timeout = null;
-					
-					// Get all block elements
-					const blockElements = document.querySelectorAll('[data-block]');
-					let closestBlock = null;
-					let closestDistance = Infinity;
-					let insertAfter = false;
-					
-					const dropPoint = {
-						x: event.clientX,
-						y: event.clientY
-					};
-					
-					blockElements.forEach(block => {
-						const rect = block.getBoundingClientRect();
-						const blockCenter = {
-							x: rect.left + rect.width / 2,
-							y: rect.top + rect.height / 2
-						};
-						
-						const distance = Math.sqrt(
-							Math.pow(dropPoint.x - blockCenter.x, 2) + 
-							Math.pow(dropPoint.y - blockCenter.y, 2)
-						);
-						
-						if (distance < closestDistance) {
-							closestDistance = distance;
-							closestBlock = block;
-							insertAfter = dropPoint.y > (rect.top + rect.height / 2);
-						}
-					});
-					
-					// Remove existing indicators
-					document.querySelectorAll('.wpzoom-forms-drop-indicator').forEach(el => el.remove());
-					
-					if (closestBlock) {
-						const rect = closestBlock.getBoundingClientRect();
-						const indicator = document.createElement('div');
-						indicator.className = 'wpzoom-forms-drop-indicator';
-						
-						Object.assign(indicator.style, {
-							position: 'absolute',
-							left: rect.left + 'px',
-							right: (window.innerWidth - rect.right) + 'px',
-							height: '2px',
-							background: '#007cba',
-							pointerEvents: 'none',
-							zIndex: '9999',
-							transition: 'transform 0.1s ease',
-							top: insertAfter ? rect.bottom + 'px' : rect.top + 'px'
-						});
-						
-						document.body.appendChild(indicator);
-					}
-				}, 50);
 			};
 
-			const handleDragEnd = () => {
-				if (handleDragOver.timeout) {
-					clearTimeout(handleDragOver.timeout);
-					handleDragOver.timeout = null;
-				}
-				document.querySelectorAll('.wpzoom-forms-drop-indicator').forEach(el => el.remove());
-			};
+			const handleDragEnd = () => {};
 
-			// Add event listeners to the editor
-			const editor = document.querySelector('.block-editor-block-list__layout');
-			if (editor) {
+			const attachEditorListeners = () => {
+				const editorDoc = getEditorDoc();
+				const editor = editorDoc.querySelector('.block-editor-block-list__layout');
+				if (!editor) return false;
 				// Remove any existing event listeners first
 				editor.removeEventListener('drop', handleDrop);
 				editor.removeEventListener('dragover', handleDragOver);
@@ -1040,7 +1011,6 @@ registerBlockType('wpzoom-forms/form', {
 				editor.removeEventListener('dragend', handleDragEnd);
 				editor.removeEventListener('mouseup', handleDragEnd);
 				window.removeEventListener('blur', handleDragEnd);
-				
 				// Add new event listeners
 				editor.addEventListener('drop', handleDrop);
 				editor.addEventListener('dragover', handleDragOver);
@@ -1048,40 +1018,17 @@ registerBlockType('wpzoom-forms/form', {
 				editor.addEventListener('dragend', handleDragEnd);
 				editor.addEventListener('mouseup', handleDragEnd);
 				window.addEventListener('blur', handleDragEnd);
+				return true;
+			};
+			if (!attachEditorListeners()) {
+				const retryTimer = setTimeout(attachEditorListeners, 800);
+				return () => clearTimeout(retryTimer);
 			}
-
-			// Add styles for drop indicator
-			const style = document.createElement('style');
-			style.textContent = `
-				.wpzoom-forms-drop-indicator {
-					position: absolute;
-					left: 0;
-					right: 0;
-					height: 2px;
-					background: #007cba;
-					pointer-events: none;
-					z-index: 9999;
-					transition: transform 0.1s ease;
-				}
-				.wpzoom-forms-drop-indicator::before {
-					content: '';
-					position: absolute;
-					left: 0;
-					top: -4px;
-					width: 8px;
-					height: 8px;
-					background: #007cba;
-					border-radius: 50%;
-				}
-			`;
-			document.head.appendChild(style);
 
 			// Cleanup
 			return () => {
-				if (handleDragOver.timeout) {
-					clearTimeout(handleDragOver.timeout);
-				}
-				const editor = document.querySelector('.block-editor-block-list__layout');
+				const editorDoc = getEditorDoc();
+				const editor = editorDoc.querySelector('.block-editor-block-list__layout');
 				if (editor) {
 					editor.removeEventListener('drop', handleDrop);
 					editor.removeEventListener('dragover', handleDragOver);
@@ -1090,7 +1037,6 @@ registerBlockType('wpzoom-forms/form', {
 					editor.removeEventListener('mouseup', handleDragEnd);
 					window.removeEventListener('blur', handleDragEnd);
 				}
-				document.querySelectorAll('.wpzoom-forms-drop-indicator').forEach(el => el.remove());
 			};
 		}, []);
 
@@ -1219,64 +1165,103 @@ registerBlockType('wpzoom-forms/form', {
 										required: false
 									}
 								},
-								{
-									name: 'upload-field',
-									title: __('Upload', 'wpzoom-forms'),
-									icon: FormIcons.upload,
-									isPro: true,
-									defaultAttributes: {
-										label: __('Upload', 'wpzoom-forms'),
-										required: false,
-									}
+							{
+								name: 'upload-field',
+								title: __('Upload', 'wpzoom-forms'),
+								icon: FormIcons.upload,
+								isPro: true,
+								defaultAttributes: {
+									label: __('Upload', 'wpzoom-forms'),
+									required: false,
 								}
-							].map((block) => {
-								const isDisabled = uniqueFieldsExist[block.name] || false || block.isPro;
-								const isPro = block.isPro;
-								return (
-									<div
-										key={block.name}
-										className={`wpzoom-forms-block-pattern-item${isDisabled ? ' disabled' : ''}`}
-										draggable={!isDisabled}
-										onDragStart={(event) => {
-											if (isDisabled) {
-												event.preventDefault();
-												return;
-											}
-											event.dataTransfer.setData('text', JSON.stringify({
-												type: `wpzoom-forms/${block.name}`,
-												attributes: block.defaultAttributes
-											}));
-										}}
-										onClick={(event) => {
-											console.log('Quick form field clicked:', block.name);
+							},
+							{
+								name: 'number-field',
+								title: __('Number', 'wpzoom-forms'),
+								icon: FormIcons.number,
+								isPro: true,
+								defaultAttributes: {
+									label: __('Number', 'wpzoom-forms'),
+									required: false
+								}
+							},
+							{
+								name: 'timepicker-field',
+								title: __('Time', 'wpzoom-forms'),
+								icon: FormIcons.time,
+								isPro: true,
+								defaultAttributes: {
+									label: __('Time', 'wpzoom-forms'),
+									required: false
+								}
+							},
+							{
+								name: 'gdpr-field',
+								title: __('GDPR', 'wpzoom-forms'),
+								icon: FormIcons.gdpr,
+								isPro: true,
+								defaultAttributes: {
+									consentText: __('I consent to having this website store my submitted information so they can respond to my inquiry.', 'wpzoom-forms'),
+									required: true
+								}
+							},
+							{
+								name: 'hidden-field',
+								title: __('Hidden', 'wpzoom-forms'),
+								icon: FormIcons.hidden,
+								isPro: true,
+								defaultAttributes: {
+									name: __('Hidden Field', 'wpzoom-forms'),
+									defaultValue: ''
+								}
+							}
+						].map((block) => {
+							const isDisabled = uniqueFieldsExist[block.name] || false || block.isPro;
+							const isPro = block.isPro;
+							return (
+								<div
+									key={block.name}
+									className={`wpzoom-forms-block-pattern-item${isDisabled ? ' disabled' : ''}`}
+									draggable={!isDisabled}
+									onDragStart={(event) => {
+										if (isDisabled) {
 											event.preventDefault();
-											event.stopPropagation();
-											insertFormField(block.name, block.defaultAttributes, isDisabled, isPro);
-										}}
-										title={ isDisabled && ! block.isPro ? __('This field can only be used once per form', 'wpzoom-forms') : ''}
-									>
-										{block.icon}
-										<span>{block.title}</span>
-										{isDisabled && ! block.isPro && (
-											<span className="dashicons dashicons-info" />
-										)}
-										{block.isPro && (
-											<small className="pro-only">{__('PRO', 'wpzoom-forms')}</small>
-										)}
-									</div>
-								);
-							})}
-						</div>
-						<p 
-						className="description"
-						style={{
-							marginTop: 'calc(8px)',
-							fontSize: '12px',
-							color: 'rgb(117, 117, 117)',
-						}}
-					>
-						{__('Click or drag a field to add it to your form.', 'wpzoom-forms')}
-					</p>
+											return;
+										}
+										event.dataTransfer.setData('text', JSON.stringify({
+											type: `wpzoom-forms/${block.name}`,
+											attributes: block.defaultAttributes
+										}));
+									}}
+									onClick={(event) => {
+										event.preventDefault();
+										event.stopPropagation();
+										insertFormField(block.name, block.defaultAttributes, isDisabled, isPro);
+									}}
+									title={isDisabled && ! block.isPro ? __('This field can only be used once per form', 'wpzoom-forms') : ''}
+								>
+									{block.icon}
+									<span>{block.title}</span>
+									{isDisabled && ! block.isPro && (
+										<span className="dashicons dashicons-info" />
+									)}
+									{block.isPro && (
+										<small className="pro-only">{__('PRO', 'wpzoom-forms')}</small>
+									)}
+								</div>
+							);
+						})}
+					</div>
+					<p 
+					className="description"
+					style={{
+						marginTop: 'calc(8px)',
+						fontSize: '12px',
+						color: 'rgb(117, 117, 117)',
+					}}
+				>
+					{__('Click or drag a field to add it to your form.', 'wpzoom-forms')}
+				</p>
 					</div>
 				</PanelBody>
 			</InspectorControls>
@@ -1328,10 +1313,10 @@ registerBlockType('wpzoom-forms/form', {
 												'wpzoom-forms/text-name-field',
 												{
 													'id': 'input_name',
-													'name': __('Name', 'wpzoom-blocks'),
+													'name': __('Name', 'wpzoom-forms'),
 													'type': 'text',
 													'showLabel': true,
-													'label': __('Name', 'wpzoom-blocks'),
+													'label': __('Name', 'wpzoom-forms'),
 													'required': true,
 													'replyto': true,
 													'className': 'fullwidth'
@@ -1341,10 +1326,10 @@ registerBlockType('wpzoom-forms/form', {
 												'wpzoom-forms/text-email-field',
 												{
 													'id': 'input_email',
-													'name': __('Email', 'wpzoom-blocks'),
+													'name': __('Email', 'wpzoom-forms'),
 													'type': 'email',
 													'showLabel': true,
-													'label': __('Email', 'wpzoom-blocks'),
+													'label': __('Email', 'wpzoom-forms'),
 													'required': true,
 													'replyto': true,
 													'className': 'fullwidth'
@@ -1354,10 +1339,10 @@ registerBlockType('wpzoom-forms/form', {
 												'wpzoom-forms/text-plain-field',
 												{
 													'id': 'input_subject',
-													'name': __('Subject', 'wpzoom-blocks'),
+													'name': __('Subject', 'wpzoom-forms'),
 													'type': 'text',
 													'showLabel': true,
-													'label': __('Subject', 'wpzoom-blocks'),
+													'label': __('Subject', 'wpzoom-forms'),
 													'required': true,
 													'subject': true,
 													'className': 'fullwidth'
@@ -1367,11 +1352,11 @@ registerBlockType('wpzoom-forms/form', {
 												'wpzoom-forms/textarea-field',
 												{
 													'id': 'input_message',
-													'name': __('Message', 'wpzoom-blocks'),
+													'name': __('Message', 'wpzoom-forms'),
 													'cols': '55',
 													'rows': '10',
 													'showLabel': true,
-													'label': __('Message', 'wpzoom-blocks'),
+													'label': __('Message', 'wpzoom-forms'),
 													'required': true,
 													'className': 'fullwidth'
 												}
@@ -1396,7 +1381,7 @@ registerBlockType('wpzoom-forms/form', {
 												'wpzoom-forms/submit-field',
 												{
 													'id': 'input_submit',
-													'name': __('Submit', 'wpzoom-blocks')
+													'name': __('Submit', 'wpzoom-forms')
 												}
 											]
 										]
@@ -1411,7 +1396,7 @@ registerBlockType('wpzoom-forms/form', {
 												'core/paragraph',
 												{
 													'align': 'right',
-													'content': __('Fields marked with <strong class="has-accent-color has-text-color">*</strong> are required.', 'wpzoom-blocks'),
+													'content': __('Fields marked with <strong class="has-accent-color has-text-color">*</strong> are required.', 'wpzoom-forms'),
 													'dropCap': false,
 													'style': {
 														'typography': {
